@@ -10,7 +10,11 @@ import hou
 from pxr import Sdf
 
 from karma_rt.catalog import load_h22_catalog
-from karma_rt.presets import AUTO_TURBO_OVERRIDES, get_presets
+from karma_rt.presets import (
+    AUTO_TURBO_OVERRIDES,
+    RAY_BUDGET_CLAMP_OVERRIDES,
+    get_presets,
+)
 from karma_rt.session_overrides import (
     EPHEMERAL_SETTINGS_PATH,
     PROVENANCE_KEY,
@@ -292,6 +296,65 @@ class TestM1SessionOverrides(unittest.TestCase):
         self.assertEqual(cleared_solo["geometry"], [])
         self.assertEqual(cleared_solo["lights"], [])
         self.assertEqual(krs.cookCount(), cook_base)
+
+    def test_v3_readonly_layer_purpose_ray_clamp_drawmode_and_loadmasks(self) -> None:
+        stage_net, krs, _ = _build_solaris_shot_stage()
+        sph = stage_net.createNode("sphere", "hero_proxy_test")
+        sph.setInput(0, krs.inputs()[0])
+        krs.setInput(0, sph)
+        _ = krs.stage(apply_viewport_overrides=True)
+        cook_base = krs.cookCount()
+
+        # 1. Zero-notification read-only custom layer probe on untouched LopNetwork
+        layer_empty, used_ro = self.engine._get_readonly_custom_layer(stage_net)
+        self.assertTrue(used_ro)
+        self.assertIsNone(layer_empty)
+        self.assertEqual(self.engine.list_owned_specs(stage_net, display_lop=krs), [])
+
+        # 2. includedPurposes token[] round-trip (Proxy mode) & Opt-In Ray-Budget Clamp
+        purpose_ov = {"includedPurposes": ("token[]", ("default", "proxy"))}
+        combined = {**purpose_ov, **RAY_BUDGET_CLAMP_OVERRIDES}
+        receipt = self.engine.apply_overrides(
+            stage_net,
+            combined,
+            "v3_purpose_ray_clamp",
+            "sess-v3",
+            catalog=self.cat,
+            display_lop=krs,
+            allow_restart=True,
+        )
+        self.assertTrue(receipt.applied, f"Failed: {receipt.error}")
+        self.assertEqual(receipt.mismatches, {}, f"Mismatches: {receipt.mismatches}")
+        self.assertEqual(list(receipt.verified_values["includedPurposes"]), ["default", "proxy"])
+        self.assertAlmostEqual(receipt.verified_values["karma:object:diffuselimit"], 1.0, places=3)
+        self.assertEqual(krs.cookCount(), cook_base)
+
+        # Read-only layer now returns non-None Sdf.Layer
+        layer_pop, _ = self.engine._get_readonly_custom_layer(stage_net)
+        self.assertIsNotNone(layer_pop)
+        owned_now = self.engine.list_owned_specs(stage_net, display_lop=krs)
+        self.assertGreater(len(owned_now), 0)
+
+        # Clear owned specs restores clean empty layer
+        self.engine.clear_owned_overrides(stage_net, display_lop=krs)
+        self.assertEqual(self.engine.list_owned_specs(stage_net, display_lop=krs), [])
+
+        # 3. Non-destructive DrawMode 'bounds' + clear_draw_modes
+        updated = self.engine.set_draw_mode(stage_net, ["/hero_proxy_test"], "bounds", display_lop=krs)
+        self.assertEqual(updated, ["/hero_proxy_test"])
+        self.assertEqual(self.engine.get_draw_mode_proxy_paths(stage_net), ["/hero_proxy_test"])
+        cleared_dm = self.engine.clear_draw_modes(stage_net, display_lop=krs)
+        self.assertEqual(cleared_dm, 1)
+        self.assertEqual(self.engine.get_draw_mode_proxy_paths(stage_net), [])
+
+        # 4. Non-destructive Payload LoadMasks isolate + restore
+        iso = self.engine.isolate_payload_paths(stage_net, ["/hero_proxy_test"])
+        self.assertEqual(iso, ["/hero_proxy_test"])
+        self.assertTrue(self.engine.is_payload_isolated(stage_net))
+        self.assertEqual(list(stage_net.viewportLoadMasks().loadPaths()), ["/hero_proxy_test"])
+        self.assertTrue(self.engine.restore_payload_masks(stage_net))
+        self.assertFalse(self.engine.is_payload_isolated(stage_net))
+        self.assertTrue(stage_net.viewportLoadMasks().loadAll())
 
 
 if __name__ == "__main__":

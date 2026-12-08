@@ -5,10 +5,10 @@
 
 # HoudiniRT for Houdini 22
 
-> **New — KarmaRT v2.0.0 (Zero-Restart Karma XPU / CPU Solaris Accelerator):**
-> **[Download KarmaRT v2.0.0](https://github.com/JosephOIbrahim/Houdini_RT/releases/tag/v2.0.0)** for Windows x64 / Houdini `22.0.*` (`22.0.429` & `22.0.504` verified). Accelerates native Karma XPU up to **56×–60×** (and Karma CPU **~20×**) via non-destructive session-only `LOP:Custom` overrides with zero Hydra restarts, zero upstream recooks, live GPU/VRAM/OptiX HUD telemetry, Focus Crop, Resolution Scale, Clay / Headlight AO, Auto-Turbo, Freeze/Pin/Solo stage boosters, and an 11-detector H22 Scene Bottleneck Advisor.
-> - [KarmaRT v2.0.0 Documentation & Quick Start](extensions/karma_rt/README.md)
-> - [KarmaRT v2.0.0 Release Notes](docs/releases/v2.0.0.md)
+> **New — KarmaRT v3.1.0 (Zero-Restart Karma XPU / CPU Solaris Accelerator):**
+> **[Download KarmaRT v3.1.0](https://github.com/JosephOIbrahim/Houdini_RT/releases/tag/v3.1.0)** for Windows x64 / Houdini `22.0.*` (`22.0.429` & `22.0.504` verified). Accelerates native Karma XPU up to **56×–60×** (and Karma CPU **~20×**) via non-destructive session-only `LOP:Custom` overrides with guaranteed Karma XPU/CPU material visibility & 1-click **Show Materials**, an ADHD-ergonomic Hero toggle & progressive-disclosure UI, 23 bundled dark-UI SVG icons, live GPU/VRAM/OptiX HUD telemetry, Lookdev lighting diagnostics, Auto-Turbo, Stage boosters, and an H22 Scene Bottleneck Advisor.
+> - [KarmaRT v3.1.0 Documentation & Quick Start](extensions/karma_rt/README.md)
+> - [KarmaRT v3.1.0 Release Notes](docs/releases/v3.1.0.md)
 
 ### Solaris Realtime Ecosystem Overview
 
@@ -22,8 +22,8 @@ flowchart LR
         NOOV --> ROP
     end
 
-    subgraph KARMART ["KarmaRT v2.0 Accelerator (Zero-Restart Session Layer)"]
-        UI["PySide6 Panel / Shelf / Radial Menu + Live GPU HUD"]
+    subgraph KARMART ["KarmaRT v3.1 Accelerator (Zero-Restart Session Layer)"]
+        UI["ADHD-Ergonomic PySide6 Panel / Shelf / Radial (23 SVGs)"]
         GUARD["UsdRenderers.json Zero-Restart Guard + Double-Denoise Check"]
         CUSTOM["Session-Only LOP:Custom (Provenance Stamped, 0 Recooks)"]
         DELEGATES["Karma XPU (56x-60x) / Karma CPU (~20x) / Houdini VK"]
@@ -153,7 +153,7 @@ rules are specified in the current contract and `src/hdRT/capabilities.json`.
 
 | Path | Purpose |
 | --- | --- |
-| `extensions/karma_rt/` | KarmaRT v2.0.0 zero-restart Karma XPU/CPU Solaris lookdev accelerator |
+| `extensions/karma_rt/` | KarmaRT v3.1.0 zero-restart Karma XPU/CPU Solaris lookdev accelerator |
 | `src/hdRT/` | Native delegate, GPU kernels and capability profile |
 | `extensions/rt_toggle/` | Integrated HoudiniRT artist controls and stage inspection |
 | `tests/` | Reproducible feature probes and independent judges |

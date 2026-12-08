@@ -51,6 +51,13 @@ STORM_ALIASES: tuple[str, ...] = (
     "storm",
 )
 
+HOUDINI_RT_ALIASES: tuple[str, ...] = (
+    "HoudiniRT",
+    "HdRTRendererPlugin",
+    "houdinirt",
+    "hdrt",
+)
+
 _ALIAS_GROUPS: dict[str, tuple[str, ...]] = {
     "karma_xpu": KARMA_XPU_ALIASES,
     "xpu": KARMA_XPU_ALIASES,
@@ -70,6 +77,9 @@ _ALIAS_GROUPS: dict[str, tuple[str, ...]] = {
     "hd_houdinirendererplugin": VULKAN_ALIASES,
     "storm": STORM_ALIASES,
     "hdstormrendererplugin": STORM_ALIASES,
+    "houdinirt": HOUDINI_RT_ALIASES,
+    "hdrt": HOUDINI_RT_ALIASES,
+    "hdrtrendererplugin": HOUDINI_RT_ALIASES,
 }
 
 DEFAULT_RESTART_RENDER_SETTINGS: tuple[str, ...] = (
@@ -92,6 +102,7 @@ DEFAULT_RENDERER_LABELS: dict[str, str] = {
     "BRAY_HdKarma": "Karma CPU",
     "BRAY_HdKarmaXPU": "Karma XPU",
     "HdStormRendererPlugin": "Storm",
+    "HdRTRendererPlugin": "HoudiniRT",
 }
 
 TARGET_RENDERER_ENTRIES: tuple[str, ...] = (
@@ -169,6 +180,20 @@ _BASE_KNOWN_ATTRS: tuple[KarmaAttrSpec, ...] = (
         category="ipr",
         description="Continuously re-dice displaced geometry during camera motion.",
     ),
+    KarmaAttrSpec(
+        usd_attr="karma:global:image_blur",
+        sdf_type="bool",
+        zero_restart=True,
+        category="ipr",
+        description="Smoothly interpolate subsampled pixels during progressive IPR proxy passes.",
+    ),
+    KarmaAttrSpec(
+        usd_attr="includedPurposes",
+        sdf_type="token[]",
+        zero_restart=True,
+        category="purpose",
+        description="USD geometry purposes included by Hydra ('default','render' vs 'default','proxy').",
+    ),
     # Zero-restart safe sampling & convergence
     KarmaAttrSpec(
         usd_attr="karma:global:convergence_mode",
@@ -204,6 +229,20 @@ _BASE_KNOWN_ATTRS: tuple[KarmaAttrSpec, ...] = (
         zero_restart=True,
         category="sampling",
         description="Adaptive sampling pixel oracle JSON specification.",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:global:guiding_enable",
+        sdf_type="bool",
+        zero_restart=True,
+        category="sampling",
+        description="Enable spatial indirect path guiding (disabling avoids training overhead during fast IPR).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:global:pixelfilter",
+        sdf_type="string",
+        zero_restart=True,
+        category="sampling",
+        description="Primary pixel reconstruction filter ('gauss', 'box', etc.).",
     ),
     # Zero-restart safe denoising / image filter
     KarmaAttrSpec(
@@ -257,6 +296,20 @@ _BASE_KNOWN_ATTRS: tuple[KarmaAttrSpec, ...] = (
         description="Global MaterialX texture filter width multiplier (>1.0 uses smaller mip levels to save VRAM bandwidth).",
     ),
     KarmaAttrSpec(
+        usd_attr="karma:global:mtlx_imageblur",
+        sdf_type="float",
+        zero_restart=True,
+        category="shading",
+        description="Additional global MaterialX texture filter blur (reduces high-frequency texture bandwidth during motion).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:global:screendoorlimit",
+        sdf_type="int",
+        zero_restart=True,
+        category="shading",
+        description="Maximum stochastic transparency/screendoor passes per primary ray.",
+    ),
+    KarmaAttrSpec(
         usd_attr="karma:global:offscreenquality",
         sdf_type="float",
         zero_restart=True,
@@ -284,6 +337,13 @@ _BASE_KNOWN_ATTRS: tuple[KarmaAttrSpec, ...] = (
         zero_restart=True,
         category="lighting",
         description="Viewport lighting override mode ('Off', 'Headlight', 'Dome Light', 'Emissive Objects').",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:global:disable_lighting",
+        sdf_type="bool",
+        zero_restart=True,
+        category="lighting",
+        description="Disable all direct/indirect lighting evaluation for flat unlit albedo/displayColor inspection.",
     ),
     KarmaAttrSpec(
         usd_attr="karma:global:head_ao_samples",
@@ -356,6 +416,48 @@ _BASE_KNOWN_ATTRS: tuple[KarmaAttrSpec, ...] = (
         zero_restart=False,
         category="restart",
         description="Per-object Karma render settings wildcard (triggers delegate restart).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:object:diffuselimit",
+        sdf_type="float",
+        zero_restart=False,
+        category="restart",
+        description="Per-object / global-override diffuse bounce limit (triggers delegate restart).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:object:reflectlimit",
+        sdf_type="float",
+        zero_restart=False,
+        category="restart",
+        description="Per-object / global-override specular reflection bounce limit (triggers delegate restart).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:object:refractlimit",
+        sdf_type="float",
+        zero_restart=False,
+        category="restart",
+        description="Per-object / global-override refraction bounce limit (triggers delegate restart).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:object:volumelimit",
+        sdf_type="float",
+        zero_restart=False,
+        category="restart",
+        description="Per-object / global-override volume bounce limit (triggers delegate restart).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:object:ssslimit",
+        sdf_type="float",
+        zero_restart=False,
+        category="restart",
+        description="Per-object / global-override SSS bounce limit (triggers delegate restart).",
+    ),
+    KarmaAttrSpec(
+        usd_attr="karma:object:volumesteprate",
+        sdf_type="float",
+        zero_restart=False,
+        category="restart",
+        description="Per-object / global-override volume step rate multiplier (triggers delegate restart).",
     ),
     KarmaAttrSpec(
         usd_attr="renderingColorSpace",

@@ -578,6 +578,172 @@ def quick_snapshot(
         return None
 
 
+def cycle_lighting_mode(
+    *,
+    viewer: Any = None,
+    viewer_name: str | None = None,
+    controller: Any = None,
+    hou_module: Any = None,
+) -> Any | None:
+    """Cycle zero-restart Lookdev Lighting Mode (scene -> headlight -> dome -> emissive -> unlit)."""
+    try:
+        ctrl = _resolve_controller(controller)
+        cur_snap = ctrl.observe(viewer=viewer, viewer_name=viewer_name)
+        current = str(getattr(cur_snap, "lighting_mode", "scene") or "scene")
+        order = ("scene", "headlight", "dome", "emissive", "unlit")
+        next_mode = order[(order.index(current) + 1) % len(order)] if current in order else "headlight"
+        snapshot = ctrl.set_lighting_mode(next_mode, viewer=viewer, viewer_name=viewer_name)
+        _report_status(
+            _format_snapshot_status(snapshot, f"Lighting Mode -> {next_mode}."),
+            hou_module=hou_module,
+        )
+        return snapshot
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
+def toggle_proxy_purpose(
+    *,
+    viewer: Any = None,
+    viewer_name: str | None = None,
+    controller: Any = None,
+    hou_module: Any = None,
+) -> Any | None:
+    """Toggle Hydra includedPurposes between Render and Proxy geometry (zero-restart)."""
+    try:
+        ctrl = _resolve_controller(controller)
+        cur_snap = ctrl.observe(viewer=viewer, viewer_name=viewer_name)
+        current = str(getattr(cur_snap, "purpose_mode", "render") or "render")
+        target = "render" if current == "proxy" else "proxy"
+        snapshot = ctrl.set_purpose_mode(target, viewer=viewer, viewer_name=viewer_name)
+        _report_status(
+            _format_snapshot_status(snapshot, f"Geometry Purpose -> {target}."),
+            hou_module=hou_module,
+        )
+        return snapshot
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
+def toggle_payload_isolation(
+    *,
+    prim_paths: list[str] | tuple[str, ...] | None = None,
+    viewer: Any = None,
+    viewer_name: str | None = None,
+    controller: Any = None,
+    hou_module: Any = None,
+) -> Any | None:
+    """Isolate selected USD payloads via LopViewportLoadMasks, or restore all payloads."""
+    try:
+        ctrl = _resolve_controller(controller)
+        cur_snap = ctrl.observe(viewer=viewer, viewer_name=viewer_name)
+        if bool(getattr(cur_snap, "payload_isolated", False)):
+            snapshot = ctrl.restore_all_payloads(viewer=viewer, viewer_name=viewer_name)
+        else:
+            snapshot = ctrl.isolate_selected_payloads(
+                prim_paths=prim_paths,
+                viewer=viewer,
+                viewer_name=viewer_name,
+            )
+        _report_status(
+            _format_snapshot_status(snapshot, "Toggled USD payload isolation."),
+            hou_module=hou_module,
+        )
+        return snapshot
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
+def warm_optix_kernels(
+    *,
+    viewer: Any = None,
+    viewer_name: str | None = None,
+    controller: Any = None,
+    hou_module: Any = None,
+) -> dict[str, Any] | None:
+    """Launch Houdini 22 Karma XPU Kernel Pre-Compiler (karma_precompile_xpu)."""
+    try:
+        ctrl = _resolve_controller(controller)
+        res = ctrl.launch_xpu_kernel_precompile(viewer=viewer, viewer_name=viewer_name)
+        _report_status(
+            str(res.get("message") or "OptiX pre-compile checked."),
+            hou_module=hou_module,
+        )
+        return res
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
+def open_render_gallery(
+    *,
+    controller: Any = None,
+    hou_module: Any = None,
+) -> dict[str, Any] | None:
+    """Focus or open Solaris Render Gallery panel."""
+    try:
+        ctrl = _resolve_controller(controller)
+        res = ctrl.open_render_gallery()
+        _report_status(
+            str(res.get("message") or "Render Gallery"),
+            hou_module=hou_module,
+        )
+        return res
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
+def ensure_materials_visible(
+    *,
+    viewer: Any = None,
+    viewer_name: str | None = None,
+    delegate_preference: str = "Karma XPU",
+    controller: Any = None,
+    hou_module: Any = None,
+) -> Any | None:
+    """Guarantee materials, render purpose, smooth shading, and Scene Lights in the viewport."""
+    try:
+        ctrl = _resolve_controller(controller)
+        snapshot = ctrl.ensure_materials_visible(
+            viewer=viewer,
+            viewer_name=viewer_name,
+            delegate_preference=delegate_preference,
+        )
+        _report_status(
+            _format_snapshot_status(snapshot, "Materials enabled for RT viewport."),
+            hou_module=hou_module,
+        )
+        return snapshot
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
+def reset_tweaks(
+    *,
+    viewer: Any = None,
+    viewer_name: str | None = None,
+    controller: Any = None,
+    hou_module: Any = None,
+) -> Any | None:
+    """Clear temporary viewport tweaks (crop, freeze, clay/unlit, proxy, solo, clamps)."""
+    try:
+        ctrl = _resolve_controller(controller)
+        snapshot = ctrl.reset_tweaks(viewer=viewer, viewer_name=viewer_name)
+        _report_status(
+            _format_snapshot_status(snapshot, "Cleared active viewport tweaks."),
+            hou_module=hou_module,
+        )
+        return snapshot
+    except _session_error_types() as exc:
+        _report_status(str(exc), severity="warning", hou_module=hou_module)
+        return None
+
+
 def restore_production(
     *,
     viewer: Any = None,
@@ -689,9 +855,13 @@ __all__ = [
     "apply_vulkan_layout",
     "clear_solo",
     "cycle_focus_crop",
+    "cycle_lighting_mode",
     "emergency_reset",
+    "ensure_materials_visible",
     "open_panel",
+    "open_render_gallery",
     "quick_snapshot",
+    "reset_tweaks",
     "restore_production",
     "solo_selected_geo",
     "toggle_auto_turbo",
@@ -699,6 +869,9 @@ __all__ = [
     "toggle_freeze_viewport",
     "toggle_karma_rt",
     "toggle_pause",
+    "toggle_payload_isolation",
     "toggle_pin_stage",
+    "toggle_proxy_purpose",
+    "warm_optix_kernels",
     "yield_for_disk_render",
 ]

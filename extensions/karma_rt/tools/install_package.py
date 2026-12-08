@@ -33,6 +33,7 @@ def build_package_manifest(
     *,
     xpu_turbo_env: bool = False,
     gpu_only: bool = False,
+    max_tex_res: int = 0,
 ) -> dict[str, Any]:
     """Build the Houdini 22 ``karma_rt.json`` package manifest with forward slashes."""
     home_posix = Path(karma_rt_home).resolve().as_posix()
@@ -56,6 +57,12 @@ def build_package_manifest(
                 "method": "append",
             }
         },
+        {
+            "HOUDINI_UI_ICON_PATH": {
+                "value": "$KARMA_RT_HOME/houdini/config/Icons",
+                "method": "prepend",
+            }
+        },
     ]
     if xpu_turbo_env:
         env_entries.extend(
@@ -66,6 +73,8 @@ def build_package_manifest(
         )
     if gpu_only:
         env_entries.append({"KARMA_XPU_DEVICES": "optix"})
+    if int(max_tex_res) > 0:
+        env_entries.append({"KARMA_XPU_MAX_SHADER_TEXTURE_RES": str(int(max_tex_res))})
 
     return {
         "enable": ENABLE_EXPRESSION,
@@ -135,12 +144,14 @@ def install_package(
     quarantine_legacy: bool = False,
     xpu_turbo_env: bool = False,
     gpu_only: bool = False,
+    max_tex_res: int = 0,
 ) -> dict[str, Any]:
     """Install ``karma_rt.json`` into ``packages_dir`` and optionally quarantine legacy JSONs."""
     manifest = build_package_manifest(
         karma_rt_home=karma_rt_home,
         xpu_turbo_env=xpu_turbo_env,
         gpu_only=gpu_only,
+        max_tex_res=max_tex_res,
     )
     target_path = packages_dir / PACKAGE_FILENAME
     rendered_json = json.dumps(manifest, indent=4) + "\n"
@@ -231,6 +242,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Also set KARMA_XPU_DEVICES=optix to dedicate Karma XPU strictly to OptiX GPU(s).",
     )
     parser.add_argument(
+        "--max-tex-res",
+        type=int,
+        default=0,
+        help="Optional Karma XPU interactive texture resolution cap (KARMA_XPU_MAX_SHADER_TEXTURE_RES, e.g. 2048).",
+    )
+    parser.add_argument(
         "--uninstall",
         action="store_true",
         help="Remove karma_rt.json from the target packages directory.",
@@ -257,6 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             quarantine_legacy=args.quarantine_legacy,
             xpu_turbo_env=args.xpu_turbo_env,
             gpu_only=args.gpu_only,
+            max_tex_res=args.max_tex_res,
         )
 
     print(json.dumps(summary, indent=2))

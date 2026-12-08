@@ -8,7 +8,7 @@ import unittest
 import hou
 from pxr import Sdf, UsdGeom, UsdLux, UsdShade, UsdVol
 
-from karma_rt.advisor import UNKNOWN, LatencyLedger, scan_stage_bottlenecks
+from karma_rt.advisor import UNKNOWN, LatencyLedger, StageAdvisorCache, scan_stage_bottlenecks
 from karma_rt.clone_preview import DEFAULT_CLONE_HOST, ClonePreviewManager, normalize_ipv4_host
 
 
@@ -124,6 +124,44 @@ class TestM3AdvisorAndLedger(unittest.TestCase):
         self.assertEqual(mgr.host, "127.0.0.1")
         status = mgr.status()
         self.assertEqual(status.host, "127.0.0.1")
+
+    def test_v3_detectors_quick_fix_ids_and_advisor_cache(self) -> None:
+        stage_net = hou.node("/stage")
+        py_lop = stage_net.createNode("pythonscript", "inject_v3_bottlenecks")
+        py_lop.parm("python").set(
+            "\n".join(
+                [
+                    "from pxr import Sdf, UsdGeom, UsdShade",
+                    "st = hou.pwd().editableStage()",
+                    "rs = st.DefinePrim('/Render/rs_v3', 'RenderSettings')",
+                    "rs.CreateAttribute('karma:global:guiding_enable', Sdf.ValueTypeNames.Bool).Set(True)",
+                    "cam = UsdGeom.Camera.Define(st, '/shot/cam/main')",
+                    "cam.CreateShutterOpenAttr(-0.25)",
+                    "cam.CreateShutterCloseAttr(0.25)",
+                    "shd = UsdShade.Shader.Define(st, '/shot/MTL/mat/tex_png')",
+                    "shd.CreateInput('file', Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath('D:/tex/diffuse_8k.png'))",
+                ]
+            )
+        )
+        py_lop.setDisplayFlag(True)
+        _ = py_lop.stage(apply_viewport_overrides=True)
+
+        cache = StageAdvisorCache(max_entries=8)
+        tel1, adv1 = cache.get_or_scan(py_lop, lopnet=stage_net, hou_module=hou, stage_serial=77)
+        adv_by_id = {a.id: a for a in adv1}
+        self.assertIn("ipr_path_guiding_overhead", adv_by_id)
+        self.assertEqual(adv_by_id["ipr_path_guiding_overhead"].quick_fix_id, "disable_session_guiding")
+        self.assertIn("unmipped_raster_textures", adv_by_id)
+        self.assertEqual(adv_by_id["unmipped_raster_textures"].quick_fix_id, "shrink_session_mipmaps")
+        self.assertIn("motion_blur_shutter_overhead", adv_by_id)
+        self.assertEqual(adv_by_id["motion_blur_shutter_overhead"].quick_fix_id, "enable_instantaneous_shutter")
+
+        # Cache hit on identical stage_serial returns exact StageTelemetry object without re-scanning
+        tel2, _ = cache.get_or_scan(py_lop, lopnet=stage_net, hou_module=hou, stage_serial=77, force_refresh=False)
+        self.assertIs(tel2, tel1)
+        # force_refresh bypasses cache cleanly
+        tel3, _ = cache.get_or_scan(py_lop, lopnet=stage_net, hou_module=hou, stage_serial=77, force_refresh=True)
+        self.assertIsNot(tel3, tel1)
 
 
 if __name__ == "__main__":

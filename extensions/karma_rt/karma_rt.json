@@ -25,6 +25,12 @@
             }
         },
         {
+            "HOUDINI_UI_ICON_PATH": {
+                "value": "$KARMA_RT_HOME/houdini/config/Icons",
+                "method": "prepend"
+            }
+        },
+        {
             "KARMA_XPU_NUM_PER_DEVICE_BLENDING_THREADS": "4"
         },
         {

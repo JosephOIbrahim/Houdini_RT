@@ -29,7 +29,12 @@ AUTO_TURBO_OVERRIDES: dict[str, tuple[str, Any]] = {
     "karma:global:ipr_proxy_for_imagefilter": ("int", 4),
     "karma:global:ipr_reserve_threads": ("int", 4),
     "karma:global:percentofsamples": ("float", 25.0),
+    "karma:global:guiding_enable": ("bool", False),
+    "karma:global:screendoorlimit": ("int", 1),
+    "karma:global:light_sampling_quality": ("float", 0.5),
     "karma:global:mtlx_imagewidth": ("float", 3.0),
+    "karma:global:mtlx_imageblur": ("float", 0.01),
+    "karma:global:pixelfilter": ("string", "box"),
     "karma:global:offscreenquality": ("float", 0.02),
     "instantaneousShutter": ("bool", True),
 }
@@ -43,6 +48,93 @@ FOCUS_CROP_REGIONS: dict[str, tuple[str, tuple[float, float, float, float]]] = {
 
 SUPPORTED_RESOLUTION_SCALES: tuple[float, ...] = (1.0, 0.75, 0.5, 0.25)
 
+# Zero-restart lookdev lighting diagnostic modes orthogonal to the active preset.
+LIGHTING_DIAGNOSTIC_MODES: dict[str, tuple[str, dict[str, tuple[str, Any]]]] = {
+    "scene": ("Scene Lights", {}),
+    "headlight": (
+        "Headlight AO",
+        {
+            "karma:global:disable_lighting": ("bool", False),
+            "karma:global:override_lighting": ("token", "Headlight"),
+            "karma:global:head_ao_samples": ("int", 4),
+            "karma:global:head_ao_distance": ("float", 5.0),
+        },
+    ),
+    "dome": (
+        "Studio Dome",
+        {
+            "karma:global:disable_lighting": ("bool", False),
+            "karma:global:override_lighting": ("token", "Dome Light"),
+        },
+    ),
+    "emissive": (
+        "Emissive Only",
+        {
+            "karma:global:disable_lighting": ("bool", False),
+            "karma:global:override_lighting": ("token", "Emissive Objects"),
+        },
+    ),
+    "unlit": (
+        "Unlit Albedo",
+        {
+            "karma:global:disable_lighting": ("bool", True),
+            "karma:global:override_lighting": ("token", "Off"),
+        },
+    ),
+}
+
+# Zero-restart USD geometry purpose modes ('render' leaves production setting untouched).
+PURPOSE_MODES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "render": ("Render Geo", ("default", "render")),
+    "proxy": ("Proxy Geo", ("default", "proxy")),
+}
+
+# Explicit opt-in single-restart Ray-Budget Clamp for heavy glass/interior/VDB shots.
+RAY_BUDGET_CLAMP_OVERRIDES: dict[str, tuple[str, Any]] = {
+    "karma:global:overrideobject": (
+        "string",
+        "diffuselimit reflectlimit refractlimit volumelimit ssslimit volumesteprate",
+    ),
+    "karma:object:diffuselimit": ("float", 1.0),
+    "karma:object:reflectlimit": ("float", 1.0),
+    "karma:object:refractlimit": ("float", 2.0),
+    "karma:object:volumelimit": ("float", 0.0),
+    "karma:object:ssslimit": ("float", 0.0),
+    "karma:object:volumesteprate": ("float", 0.1),
+}
+
+
+def resolve_ocio_display_view(hou_module: Any = None) -> tuple[str, str]:
+    """Query the active Houdini OCIO default Display/View, falling back safely."""
+    hou_mod = hou_module
+    if hou_mod is None:
+        try:
+            import hou  # type: ignore[import-not-found]
+
+            hou_mod = hou
+        except Exception:
+            hou_mod = None
+
+    display = ""
+    view = ""
+    if hou_mod is not None and hasattr(hou_mod, "Color"):
+        try:
+            fn_disp = getattr(hou_mod.Color, "ocio_defaultDisplay", None)
+            if callable(fn_disp):
+                display = str(fn_disp() or "").strip()
+        except Exception:
+            display = ""
+        try:
+            fn_view = getattr(hou_mod.Color, "ocio_defaultView", None)
+            if callable(fn_view):
+                view = str(fn_view() or "").strip()
+        except Exception:
+            view = ""
+
+    if not display:
+        display = "sRGB - Display"
+    return display, view
+
 
 def build_pixel_oracle_json(
     mode: str = "variance",
@@ -50,9 +142,10 @@ def build_pixel_oracle_json(
     variance: float = 0.02,
     plane: str = "C",
     ociomode: int = 1,
-    ociodisplay: str = "sRGB - Display",
-    ocioview: str = "",
+    ociodisplay: str | None = None,
+    ocioview: str | None = None,
     ociocolorspace: str = "default",
+    hou_module: Any = None,
 ) -> str:
     """Build a Houdini 22 Karma ``karma:global:pixeloracle`` JSON string.
 
@@ -64,6 +157,14 @@ def build_pixel_oracle_json(
     if float(variance) < 0.0:
         raise ValueError(f"variance must be >= 0.0, got {variance!r}")
 
+    if ociodisplay is None:
+        resolved_display, resolved_view = resolve_ocio_display_view(hou_module=hou_module)
+        disp_str = resolved_display
+        view_str = resolved_view if ocioview is None else str(ocioview)
+    else:
+        disp_str = str(ociodisplay)
+        view_str = "" if ocioview is None else str(ocioview)
+
     payload = [
         str(mode),
         {
@@ -71,8 +172,8 @@ def build_pixel_oracle_json(
             "plane": str(plane),
             "variance": float(variance),
             "ociomode": int(ociomode),
-            "ociodisplay": str(ociodisplay),
-            "ocioview": str(ocioview),
+            "ociodisplay": disp_str,
+            "ocioview": view_str,
             "ociocolorspace": str(ociocolorspace),
         },
     ]
@@ -140,6 +241,30 @@ def build_resolution_scale_override(
     return {"resolution": ("int2", (scaled_w, scaled_h))}
 
 
+def build_lighting_mode_override(mode: str) -> dict[str, tuple[str, Any]]:
+    """Build zero-restart lighting diagnostic overrides (empty dict for ``scene``)."""
+    key = str(mode or "scene").strip().lower()
+    if key not in LIGHTING_DIAGNOSTIC_MODES:
+        raise ValueError(
+            f"Unsupported lighting diagnostic mode {mode!r}; expected one of {tuple(LIGHTING_DIAGNOSTIC_MODES)}."
+        )
+    _label, raw_overrides = LIGHTING_DIAGNOSTIC_MODES[key]
+    return dict(raw_overrides)
+
+
+def build_purpose_mode_override(mode: str) -> dict[str, tuple[str, Any]]:
+    """Build zero-restart ``includedPurposes`` override (empty dict for ``render``)."""
+    key = str(mode or "render").strip().lower()
+    if key not in PURPOSE_MODES:
+        raise ValueError(
+            f"Unsupported purpose mode {mode!r}; expected one of {tuple(PURPOSE_MODES)}."
+        )
+    if key == "render":
+        return {}
+    _label, purposes = PURPOSE_MODES[key]
+    return {"includedPurposes": ("token[]", tuple(purposes))}
+
+
 def strip_builtin_denoiser_if_usd_image_filters(
     overrides: Mapping[str, tuple[str, Any]],
     *,
@@ -192,6 +317,9 @@ def get_presets(denoiser_engine: str = "optix") -> dict[str, PresetSpec]:
                     "string",
                     build_pixel_oracle_json(mode="variance", minrays=4, variance=0.05, ociomode=1),
                 ),
+                "karma:global:guiding_enable": ("bool", False),
+                "karma:global:screendoorlimit": ("int", 2),
+                "karma:global:light_sampling_quality": ("float", 0.75),
                 "karma:global:russianroulette_cutoff": ("int", 2),
                 "karma:global:constrainmaxrough": ("bool", True),
                 "karma:global:colorlimitindlinked": ("bool", False),

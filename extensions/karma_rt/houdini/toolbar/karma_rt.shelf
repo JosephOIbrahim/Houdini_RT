@@ -7,145 +7,193 @@
 
   <toolshelf name="karma_rt" label="Karma RT">
     <memberTool name="karma_rt_toggle"/>
+    <memberTool name="karma_rt_show_materials"/>
     <memberTool name="karma_rt_draft"/>
     <memberTool name="karma_rt_lookdev"/>
     <memberTool name="karma_rt_clay"/>
+    <memberTool name="karma_rt_lighting_mode"/>
+    <memberTool name="karma_rt_purpose"/>
     <memberTool name="karma_rt_final"/>
     <memberTool name="karma_rt_vulkan"/>
     <memberTool name="karma_rt_focus_crop"/>
     <memberTool name="karma_rt_freeze"/>
     <memberTool name="karma_rt_pin_stage"/>
+    <memberTool name="karma_rt_payloads"/>
     <memberTool name="karma_rt_solo"/>
     <memberTool name="karma_rt_autoturbo"/>
     <memberTool name="karma_rt_overlays"/>
     <memberTool name="karma_rt_pause"/>
     <memberTool name="karma_rt_snapshot"/>
+    <memberTool name="karma_rt_gallery"/>
+    <memberTool name="karma_rt_warm_optix"/>
     <memberTool name="karma_rt_restore"/>
     <memberTool name="karma_rt_disk_yield"/>
     <memberTool name="karma_rt_reset"/>
     <memberTool name="karma_rt_panel"/>
   </toolshelf>
 
-  <tool name="karma_rt_toggle" label="Toggle Karma RT" icon="ROP_karma">
-    <helpText><![CDATA[Toggle Karma RT zero-restart session overrides on or off without touching production LOPs.]]></helpText>
+  <tool name="karma_rt_toggle" label="Toggle Karma RT" icon="karmart_rt_power">
+    <helpText><![CDATA[Toggle Karma RT zero-restart session overrides on or off (with materials visible) without touching production LOPs.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_karma_rt
 toggle_karma_rt()]]></script>
   </tool>
 
-  <tool name="karma_rt_draft" label="Live Draft" icon="LOP_karmarendersettings">
-    <helpText><![CDATA[Apply Live Draft (Max FPS) zero-restart Karma XPU viewport overrides.]]></helpText>
+  <tool name="karma_rt_show_materials" label="Show Materials" icon="karmart_materials_on">
+    <helpText><![CDATA[Ensure Karma XPU/CPU materials and render purpose geometry are visible in the Solaris viewport.]]></helpText>
+    <toolSubmenu>Karma RT</toolSubmenu>
+    <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import ensure_materials_visible
+ensure_materials_visible()]]></script>
+  </tool>
+
+  <tool name="karma_rt_draft" label="Live Draft" icon="karmart_draft_bolt">
+    <helpText><![CDATA[Apply Live Draft (Max FPS) zero-restart Karma XPU/CPU viewport overrides.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import apply_live_draft
 apply_live_draft()]]></script>
   </tool>
 
-  <tool name="karma_rt_lookdev" label="Interactive Lookdev" icon="ROP_karma">
-    <helpText><![CDATA[Apply balanced Interactive Lookdev + live denoising preset (zero-restart).]]></helpText>
+  <tool name="karma_rt_lookdev" label="Interactive Lookdev" icon="karmart_lookdev_mat">
+    <helpText><![CDATA[Apply balanced Interactive Lookdev + live denoising preset (zero-restart, materials visible).]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import apply_interactive_lookdev
 apply_interactive_lookdev()]]></script>
   </tool>
 
-  <tool name="karma_rt_final" label="Final Parity" icon="LOP_renderpass">
+  <tool name="karma_rt_final" label="Final Parity" icon="karmart_final_target">
     <helpText><![CDATA[Clear Karma RT session overrides and switch to full production Karma parity.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import apply_final_parity
 apply_final_parity()]]></script>
   </tool>
 
-  <tool name="karma_rt_vulkan" label="Vulkan Layout" icon="VIEW_display_shaded">
+  <tool name="karma_rt_vulkan" label="Vulkan Layout" icon="karmart_vulkan_prism">
     <helpText><![CDATA[Switch the Solaris viewport to Houdini VK raytraced layout mode.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import apply_vulkan_layout
 apply_vulkan_layout()]]></script>
   </tool>
 
-  <tool name="karma_rt_clay" label="Clay / Headlight AO" icon="VIEW_display_smooth_shaded">
+  <tool name="karma_rt_clay" label="Clay / Headlight AO" icon="karmart_clay_ao">
     <helpText><![CDATA[Apply zero-restart Clay / Headlight AO silhouette lighting preview without touching scene lights.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import apply_clay_headlight
 apply_clay_headlight()]]></script>
   </tool>
 
-  <tool name="karma_rt_focus_crop" label="Cycle Focus Crop" icon="VIEW_crop">
+  <tool name="karma_rt_lighting_mode" label="Cycle Lighting Mode" icon="karmart_light_mode">
+    <helpText><![CDATA[Cycle zero-restart Lookdev Lighting Mode (Scene -> Headlight AO -> Studio Dome -> Emissive -> Unlit).]]></helpText>
+    <toolSubmenu>Karma RT</toolSubmenu>
+    <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import cycle_lighting_mode
+cycle_lighting_mode()]]></script>
+  </tool>
+
+  <tool name="karma_rt_purpose" label="Toggle Proxy Geo" icon="karmart_proxy_cube">
+    <helpText><![CDATA[Toggle USD Hydra includedPurposes between Render and Proxy geometry (zero-restart).]]></helpText>
+    <toolSubmenu>Karma RT</toolSubmenu>
+    <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_proxy_purpose
+toggle_proxy_purpose()]]></script>
+  </tool>
+
+  <tool name="karma_rt_payloads" label="Isolate Payloads" icon="karmart_payload">
+    <helpText><![CDATA[Non-destructively isolate selected USD payloads via LopViewportLoadMasks (toggle to restore all).]]></helpText>
+    <toolSubmenu>Karma RT</toolSubmenu>
+    <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_payload_isolation
+toggle_payload_isolation()]]></script>
+  </tool>
+
+  <tool name="karma_rt_gallery" label="Render Gallery" icon="karmart_gallery">
+    <helpText><![CDATA[Focus or open the Solaris Render Gallery pane tab.]]></helpText>
+    <toolSubmenu>Karma RT</toolSubmenu>
+    <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import open_render_gallery
+open_render_gallery()]]></script>
+  </tool>
+
+  <tool name="karma_rt_warm_optix" label="Warm OptiX" icon="karmart_optix_warm">
+    <helpText><![CDATA[Launch Houdini 22 Karma XPU Kernel Pre-Compiler (karma_precompile_xpu).]]></helpText>
+    <toolSubmenu>Karma RT</toolSubmenu>
+    <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import warm_optix_kernels
+warm_optix_kernels()]]></script>
+  </tool>
+
+  <tool name="karma_rt_focus_crop" label="Cycle Focus Crop" icon="karmart_crop">
     <helpText><![CDATA[Cycle zero-restart dataWindowNDC Focus Crop (Full -> 50% 4x -> 33% 9x).]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import cycle_focus_crop
 cycle_focus_crop()]]></script>
   </tool>
 
-  <tool name="karma_rt_freeze" label="Freeze Viewport" icon="BUTTONS_lock">
+  <tool name="karma_rt_freeze" label="Freeze Viewport" icon="karmart_freeze">
     <helpText><![CDATA[Freeze or unfreeze Solaris viewport USD updates (setSceneGraphStageLocked).]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_freeze_viewport
 toggle_freeze_viewport()]]></script>
   </tool>
 
-  <tool name="karma_rt_pin_stage" label="Pin Stage" icon="BUTTONS_pin">
+  <tool name="karma_rt_pin_stage" label="Pin Stage" icon="karmart_pin">
     <helpText><![CDATA[Pin Solaris stage to display flag (panesFollowCurrentNode=False) to prevent recomposition stalls.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_pin_stage
 toggle_pin_stage()]]></script>
   </tool>
 
-  <tool name="karma_rt_solo" label="Solo Geo" icon="VIEW_display_ghost_other">
+  <tool name="karma_rt_solo" label="Solo Geo" icon="karmart_solo">
     <helpText><![CDATA[Non-destructively solo selected Scene Graph geometry via LopViewportOverrides.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import solo_selected_geo
 solo_selected_geo()]]></script>
   </tool>
 
-  <tool name="karma_rt_autoturbo" label="Auto-Turbo" icon="BUTTONS_play">
+  <tool name="karma_rt_autoturbo" label="Auto-Turbo" icon="karmart_turbo">
     <helpText><![CDATA[Toggle Auto-Turbo interactive proxy boost during camera tumble and edits.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_auto_turbo
 toggle_auto_turbo()]]></script>
   </tool>
 
-  <tool name="karma_rt_overlays" label="Clean Overlays" icon="VIEW_display_guides">
+  <tool name="karma_rt_overlays" label="Clean Overlays" icon="karmart_overlays">
     <helpText><![CDATA[Toggle clean lookdev viewport overlays and H22.0.429 reference grid guard.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_clean_overlays
 toggle_clean_overlays()]]></script>
   </tool>
 
-  <tool name="karma_rt_pause" label="Pause / Resume" icon="BUTTONS_pause">
+  <tool name="karma_rt_pause" label="Pause / Resume" icon="karmart_pause">
     <helpText><![CDATA[Pause or resume interactive Karma Hydra rendering in the active Solaris viewer.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import toggle_pause
 toggle_pause()]]></script>
   </tool>
 
-  <tool name="karma_rt_snapshot" label="Quick Snapshot" icon="BUTTONS_capture">
+  <tool name="karma_rt_snapshot" label="Quick Snapshot" icon="karmart_snapshot">
     <helpText><![CDATA[Capture a quick lookdev snapshot from the active Solaris Scene Viewer.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import quick_snapshot
 quick_snapshot()]]></script>
   </tool>
 
-  <tool name="karma_rt_restore" label="Restore Production" icon="BUTTONS_reload">
+  <tool name="karma_rt_restore" label="Restore Production" icon="karmart_restore">
     <helpText><![CDATA[Remove Karma RT LOP:Custom session overrides and restore the previous renderer.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import restore_production
 restore_production()]]></script>
   </tool>
 
-  <tool name="karma_rt_disk_yield" label="Yield Disk Render" icon="ROP_usdrender">
+  <tool name="karma_rt_disk_yield" label="Yield Disk Render" icon="karmart_yield">
     <helpText><![CDATA[Yield interactive Karma VRAM for disk rendering, or resume if already yielded.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import yield_for_disk_render
 yield_for_disk_render()]]></script>
   </tool>
 
-  <tool name="karma_rt_reset" label="Emergency Reset" icon="BUTTONS_clear">
+  <tool name="karma_rt_reset" label="Emergency Reset" icon="karmart_reset">
     <helpText><![CDATA[Force-clear all Karma RT session overrides, overlays, Auto-Turbo state, and locks.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import emergency_reset
 emergency_reset()]]></script>
   </tool>
 
-  <tool name="karma_rt_panel" label="Karma RT Panel" icon="MISC_python">
+  <tool name="karma_rt_panel" label="Karma RT Panel" icon="karmart_rt_power">
     <helpText><![CDATA[Focus or open the Karma RT PySide6 Python Panel.]]></helpText>
     <toolSubmenu>Karma RT</toolSubmenu>
     <script scriptType="python"><![CDATA[from karma_rt.ui.shelf_actions import open_panel

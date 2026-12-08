@@ -1,8 +1,20 @@
-# KarmaRT v2.0
+# KarmaRT v3.1
 
-**Zero-restart Solaris / Karma XPU & CPU real-time lookdev accelerator for Houdini 22.**
+**Zero-restart Solaris / Karma XPU & CPU real-time lookdev accelerator for Houdini 22 — designed for artist clarity, ADHD-friendly ergonomics, and guaranteed material visibility.**
 
-KarmaRT v2.0 transforms Houdini 22 Solaris interactive lookdev using SideFX-documented, zero-restart Karma IPR physics levers—without creating LOP nodes, touching `hou.LopPostLayer`, or mutating production `karmarendersettings` parameters.
+KarmaRT v3.1 transforms Houdini 22 Solaris interactive lookdev using SideFX-documented, zero-restart Karma IPR physics levers—without creating LOP nodes, touching `hou.LopPostLayer`, or mutating production `karmarendersettings` parameters.
+
+---
+
+## What's New in v3.1 (Artist UX, Icon Readiness & Karma XPU/CPU Material Visibility)
+
+1. **Guaranteed Material Visibility on Karma XPU & CPU:** Uses verified Houdini 22 `hou.SceneViewer` APIs (`showingMaterials`/`showMaterials`, `showingRenderPurpose`/`showRenderPurpose`, `showingProxyPurpose`/`showProxyPurpose`) plus automatic smooth-shading recovery (`hou.glShadingType.Smooth`) whenever RT presets are activated—preventing grey/clay-stuck or hidden-material viewports across Karma XPU, Karma CPU, and HoudiniRT.
+2. **1-Click `Show Materials` Recovery & Auto-Appearing Alert Bar:** Surfaces an unmistakable amber alert strip (`Materials suppressed in viewport -> [Show Materials]`) and matching shelf/controller `ensure_materials_visible()` action whenever viewport materials or Render Purpose are disabled (or suppressed by Clay/Unlit diagnostics).
+3. **ADHD-Ergonomic Panel Hierarchy (`panel.py`):**
+   - **Hero 1-Click RT Toggle (`Enable RT` <-> `RT ON · Engine`):** Large primary button at the top of Tier 0 paired with a live-switching `Karma XPU` / `Karma CPU` Engine selector.
+   - **Working-Memory Active Tweaks Strip (`Clear Tweaks`):** Auto-appearing status bar summarizing active temporary modifiers (`Crop`, `Res`, `Light`, `Proxy`, `Freeze`, `Pin`, `Solo`) with a 1-click `reset_tweaks()` reset.
+   - **Progressive Disclosure Drawer (`Stage Boosters & Shading Tweaks`):** Moves secondary crop, resolution scale, lighting diagnostics (on a full-width readable row so `"Scene Lights"` never truncates), purpose, ray-clamp, and 2×4 stage controls into a collapsible drawer with an `[N active]` counter badge.
+4. **23 Bundled Semantic Dark-UI SVG Icons (`houdini/config/Icons`):** Eliminates all 9 Houdini 22 missing stock icon names by bundling crisp `24×24` SVGs (`karmart_*.svg`), registering `HOUDINI_UI_ICON_PATH` (`prepend`), and attaching semantic color-coded `QIcon`s across every panel button, shelf tool, and radial menu item.
 
 ---
 
@@ -18,7 +30,17 @@ KarmaRT v2.0 transforms Houdini 22 Solaris interactive lookdev using SideFX-docu
 
 ---
 
-## What's New in v2.0 (First-Principles Houdini 22 Reference Refinement)
+### v3.0 Latency, Lookdev Utility & Advisor Foundation
+
+1. **Zero-Churn Auto-Turbo & Zero-Notify `LOP:Custom` Reads:** `tick_auto_turbo()` reuses cached `SessionSnapshot` objects when idle (0 allocations), `_set_dynamic_prop()` skips Qt stylesheet repolishes unless properties change (66/s -> 0/s idle), and read-only `LOP:Custom` checks use `viewportOverridesLayer(Custom)` with zero viewer notifications.
+2. **Expanded Zero-Restart IPR & Dynamic OCIO:** Adds `karma:global:guiding_enable=False`, `screendoorlimit` (`2` Draft / `1` Turbo), `light_sampling_quality` (`0.75` Draft / `0.5` Turbo), `mtlx_imageblur=0.01` + `pixelfilter='box'` during Auto-Turbo, plus live `hou.Color.ocio_defaultDisplay()` / `ocio_defaultView()` resolution for custom studio `$OCIO` configs.
+3. **1-Click Lookdev Lighting Diagnostic Modes (`set_lighting_mode`):** Zero-restart switching between **Scene Lights**, **Headlight AO**, **Studio Dome** (`'Dome Light'`), **Emissive Only**, and **Unlit Albedo** (`disable_lighting=True`).
+4. **Proxy Geometry Purpose Toggle & Opt-In Ray-Budget Clamp:** Switch Hydra `includedPurposes` between `render` and `proxy` zero-restart, plus opt-in single-restart **Ray Clamp** (`overrideobject` + float `karma:object:*` bounce/volume limits) for heavy glass or VDB shots.
+5. **Non-Destructive USD Payload Isolation & DrawMode BBox Proxies:** Isolate heavy USD payloads via `hou.LopViewportLoadMasks` and switch background assemblies to bounding boxes via `LopViewportOverrides.setDrawMode(..., 'bounds')`—all stripped cleanly before `.hip` saves.
+6. **Multi-RenderPass Awareness & SideFX OptiX Kernel Pre-Compiler:** Binds `LOP:Custom` overrides to `viewer.currentRenderPass()`'s `RenderSettings` prim and adds a 1-click **Warm OptiX** launcher (`karma_precompile_xpu.run_interactive()`) when the Houdini 22 OptiX cache is cold.
+7. **Stage-Serial Cached Advisor, 1-Click Quick-Fixes & A/B Snapshot Compare:** Detects active spatial path guiding, non-tiled raster textures (`.png`/`.jpg`/`.tif`/`.tga`), and open shutter motion blur with inline 1-click zero-restart viewport fixes, `StageAdvisorCache`, Render Gallery opener, and a non-modal **A/B Snapshot Comparator**.
+
+### v2.0 Physics Foundation Retained
 
 1. **Active Indirect Firefly Clamping Fix:** Authors `karma:global:colorlimitindlinked = False` alongside `karma:global:colorlimitindirect` (fixing the silent no-op where Karma ignores `colorlimitindirect` when `colorlimitindlinked` stays `True`).
 2. **20× Karma CPU Parity (`convergence_mode = 'Path Traced'`):** Eliminates Karma CPU Variance-mode adaptive overhead during interactive viewport sessions.
@@ -137,8 +159,8 @@ python tools/install_package.py --dry-run --quarantine-legacy --xpu-turbo-env
 # Install karma_rt.json + SideFX-recommended XPU blending/sparse-texture env vars + quarantine legacy HoudiniRT:
 python tools/install_package.py --quarantine-legacy --xpu-turbo-env
 
-# Optional: Also dedicate Karma XPU strictly to OptiX GPU(s) (KARMA_XPU_DEVICES=optix):
-python tools/install_package.py --quarantine-legacy --xpu-turbo-env --gpu-only
+# Optional: Also dedicate Karma XPU strictly to OptiX GPU(s) (KARMA_XPU_DEVICES=optix) or cap shader textures:
+python tools/install_package.py --quarantine-legacy --xpu-turbo-env --gpu-only --max-tex-res 2048
 ```
 
 ---

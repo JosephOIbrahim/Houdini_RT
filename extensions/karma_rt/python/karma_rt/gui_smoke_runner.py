@@ -364,6 +364,16 @@ class LiveGuiSmokeRunner:
         children_delta = len(self.stage_net.children()) - self.initial_children
         using_ov = bool(self.viewer.usingViewportOverrides("Karma XPU"))
         clean_ov = (not bool(self.viewer.showLights())) and (not bool(self.viewer.showSelection()))
+        showing_mats = (
+            bool(self.viewer.showingMaterials("Karma XPU"))
+            if hasattr(self.viewer, "showingMaterials")
+            else True
+        )
+        showing_rp = (
+            bool(self.viewer.showingRenderPurpose("Karma XPU"))
+            if hasattr(self.viewer, "showingRenderPurpose")
+            else True
+        )
         badge_visible = bool(
             self.panel_widget is not None
             and hasattr(self.panel_widget, "override_badge")
@@ -393,6 +403,8 @@ class LiveGuiSmokeRunner:
             and children_delta == 0
             and using_ov
             and clean_ov
+            and showing_mats
+            and showing_rp
             and badge_visible
             and gpu_badge_ok
         )
@@ -403,7 +415,8 @@ class LiveGuiSmokeRunner:
                 f"delegate={snap.observed_delegate}, vp_spp={vp_vals['karma:global:pathtracedsamples']}, "
                 f"vp_proxy={vp_vals['karma:global:ipr_proxydepth']}, indlinked={vp_vals['karma:global:colorlimitindlinked']}, "
                 f"conv={vp_vals['karma:global:convergence_mode']}, prod_spp={prod_vals['karma:global:pathtracedsamples']}, "
-                f"gpu='{snap.xpu_device_summary}', cook_delta={cook_delta}, children_delta={children_delta}"
+                f"mats={showing_mats}, rp={showing_rp}, gpu='{snap.xpu_device_summary}', "
+                f"cook_delta={cook_delta}, children_delta={children_delta}"
             ),
             {
                 "vp_vals": vp_vals,
@@ -413,6 +426,8 @@ class LiveGuiSmokeRunner:
                 "children_delta": children_delta,
                 "using_viewport_overrides": using_ov,
                 "clean_overlays": clean_ov,
+                "showing_materials": showing_mats,
+                "showing_render_purpose": showing_rp,
                 "badge_visible": badge_visible,
                 "gpu_summary": snap.xpu_device_summary,
             },
@@ -446,6 +461,14 @@ class LiveGuiSmokeRunner:
         self.ctrl.set_stage_pinned(True, viewer=self.viewer)
         self.ctrl.set_stage_pinned(False, viewer=self.viewer)
 
+        # Exercise v3.0 Lookdev Lighting Diagnostic Mode & Purpose Mode zero-restart toggle cleanly
+        snap_dome = self.ctrl.set_lighting_mode("dome", viewer=self.viewer)
+        dome_ok = snap_dome.lighting_mode == "dome"
+        self.ctrl.set_lighting_mode("scene", viewer=self.viewer)
+        snap_proxy = self.ctrl.set_purpose_mode("proxy", viewer=self.viewer)
+        proxy_ok = snap_proxy.purpose_mode == "proxy"
+        self.ctrl.set_purpose_mode("render", viewer=self.viewer)
+
         # Reset crop/scale and switch to Interactive Lookdev (36 spp)
         self.ctrl.set_focus_crop("full", viewer=self.viewer)
         self.ctrl.set_resolution_scale(1.0, viewer=self.viewer)
@@ -461,6 +484,16 @@ class LiveGuiSmokeRunner:
             ["karma:global:pathtracedsamples", "karma:global:ipr_proxydepth", "karma:global:light_sampling_mode"],
             apply_viewport_overrides=True,
         )
+        showing_mats_lookdev = (
+            bool(self.viewer.showingMaterials("Karma XPU"))
+            if hasattr(self.viewer, "showingMaterials")
+            else True
+        )
+        showing_rp_lookdev = (
+            bool(self.viewer.showingRenderPurpose("Karma XPU"))
+            if hasattr(self.viewer, "showingRenderPurpose")
+            else True
+        )
         ok = (
             snap_clay.active_preset_id == "clay_headlight"
             and clay_vals["karma:global:override_lighting"] == "Headlight"
@@ -471,6 +504,10 @@ class LiveGuiSmokeRunner:
             and mod_vals["resolution"] == (640, 360)
             and prod_res == (1280, 720)
             and frozen_on
+            and dome_ok
+            and proxy_ok
+            and showing_mats_lookdev
+            and showing_rp_lookdev
             and snap.active_preset_id == "interactive_lookdev"
             and vp_vals["karma:global:pathtracedsamples"] == 36
             and vp_vals["karma:global:ipr_proxydepth"] == 2

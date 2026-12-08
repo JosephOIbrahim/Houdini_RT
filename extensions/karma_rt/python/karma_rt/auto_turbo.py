@@ -250,15 +250,18 @@ def unwrap_typed_overrides(overrides: Mapping[str, Any] | None) -> dict[str, Any
 def build_turbo_merged_overrides(
     base_overrides: Mapping[str, Any] | None,
     catalog: H22Catalog | None = None,
+    *,
+    allow_restart: bool = False,
 ) -> dict[str, Any]:
-    """Merge ``AUTO_TURBO_OVERRIDES`` onto ``base_overrides`` with strict zero-restart validation.
+    """Merge ``AUTO_TURBO_OVERRIDES`` onto ``base_overrides`` with zero-restart validation.
 
-    Raises ``ValueError`` if any merged attribute triggers a Karma Hydra delegate restart.
+    Raises ``ValueError`` if any merged attribute triggers a Karma Hydra delegate restart
+    unless ``allow_restart=True`` was explicitly opted in.
     """
     active_catalog = catalog if catalog is not None else load_h22_catalog()
     merged: dict[str, Any] = dict(base_overrides) if base_overrides is not None else {}
     merged.update(AUTO_TURBO_OVERRIDES)
-    validate_overrides_zero_restart(merged, active_catalog, allow_restart=False)
+    validate_overrides_zero_restart(merged, active_catalog, allow_restart=allow_restart)
     return merged
 
 

@@ -19,9 +19,11 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from karma_rt.presets import (
     FOCUS_CROP_REGIONS,
+    LIGHTING_DIAGNOSTIC_MODES,
     SUPPORTED_RESOLUTION_SCALES,
     get_presets,
 )
+from karma_rt.ui.icons import load_qicon
 
 
 class _FallbackSessionState:
@@ -81,12 +83,32 @@ def _get_default_controller() -> Any:
 
 
 _PRESET_BUTTON_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("live_draft", "Live Draft\n(9 spp · Max FPS)", "Karma XPU"),
-    ("interactive_lookdev", "Interactive Lookdev\n(36 spp + Denoise)", "Karma XPU"),
-    ("final_parity", "Final Parity\n(Full Karma 1:1)", "Karma XPU"),
-    ("vulkan_layout", "Vulkan RT Layout\n(Houdini VK)", "Houdini VK"),
-    ("clay_headlight", "Clay / Headlight AO (60x Silhouette)", "Karma XPU"),
+    ("live_draft", "Live Draft\n9 spp", "Karma XPU"),
+    ("interactive_lookdev", "Lookdev\n36 spp", "Karma XPU"),
+    ("final_parity", "Final Parity\nFull 1:1", "Karma XPU"),
+    ("vulkan_layout", "Vulkan\nHoudini VK", "Houdini VK"),
+    ("clay_headlight", "Clay / Headlight AO", "Karma XPU"),
 )
+
+_PRESET_ICON_NAMES: dict[str, str] = {
+    "live_draft": "karmart_draft_bolt",
+    "interactive_lookdev": "karmart_lookdev_mat",
+    "final_parity": "karmart_final_target",
+    "vulkan_layout": "karmart_vulkan_prism",
+    "clay_headlight": "karmart_clay_ao",
+}
+
+
+def _apply_button_icon(
+    btn: QtWidgets.QAbstractButton,
+    icon_name: str,
+    px: int = 16,
+) -> None:
+    """Attach a crisp SVG icon from ``karma_rt.ui.icons`` to any panel button."""
+    icon = load_qicon(icon_name)
+    if not icon.isNull():
+        btn.setIcon(icon)
+        btn.setIconSize(QtCore.QSize(px, px))
 
 _STATE_LABELS: dict[str, tuple[str, str]] = {
     "UNINITIALIZED": ("OFF", "off"),
@@ -249,6 +271,79 @@ QPushButton#unlockOrbitBtn {
 QPushButton#unlockOrbitBtn:hover {
     background-color: #d97706;
 }
+QPushButton#heroRtBtn {
+    min-height: 40px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 6px 12px;
+    text-align: center;
+}
+QPushButton#heroRtBtn[heroState="off"] {
+    background-color: #164e39;
+    border: 1px solid #22c55e;
+    color: #dcfce7;
+}
+QPushButton#heroRtBtn[heroState="off"]:hover {
+    background-color: #1b6147;
+}
+QPushButton#heroRtBtn[heroState="on"] {
+    background-color: #15425c;
+    border: 2px solid #38bdf8;
+    color: #e0f2fe;
+}
+QPushButton#heroRtBtn[heroState="on"]:hover {
+    background-color: #1a5475;
+}
+QPushButton#heroRtBtn[heroState="degraded"] {
+    background-color: #422b08;
+    border: 1px solid #f59e0b;
+    color: #fde68a;
+}
+QFrame#materialsAlertBar {
+    background-color: #422b08;
+    border: 1px solid #f59e0b;
+    border-radius: 4px;
+}
+QLabel#materialsAlertLabel {
+    color: #fde68a;
+    font-size: 11px;
+    font-weight: 700;
+}
+QPushButton#showMaterialsBtn {
+    background-color: #b45309;
+    border: 1px solid #fbbf24;
+    border-radius: 4px;
+    color: #fffbeb;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+}
+QPushButton#showMaterialsBtn:hover {
+    background-color: #d97706;
+}
+QFrame#activeTweaksBar {
+    background-color: #162d3d;
+    border: 1px solid #0ea5e9;
+    border-radius: 4px;
+}
+QLabel#activeTweaksLabel {
+    color: #bae6fd;
+    font-size: 11px;
+    font-weight: 600;
+}
+QPushButton#resetTweaksBtn {
+    background-color: #0369a1;
+    border: 1px solid #38bdf8;
+    border-radius: 4px;
+    color: #f0f9ff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 9px;
+}
+QPushButton#resetTweaksBtn:hover {
+    background-color: #0284c7;
+}
 QLabel#feedbackLabel {
     background-color: #26262a;
     border: 1px solid #3f3f46;
@@ -277,7 +372,7 @@ QPushButton {
     border: 1px solid #52525b;
     border-radius: 4px;
     color: #f4f4f5;
-    padding: 5px 8px;
+    padding: 5px 6px;
     font-size: 12px;
     font-weight: 600;
 }
@@ -307,7 +402,9 @@ QPushButton#restoreBtn {
     background-color: #164e39;
     border: 1px solid #22c55e;
     color: #dcfce7;
+    font-size: 11px;
     font-weight: 700;
+    padding: 5px 5px;
 }
 QPushButton#restoreBtn:hover {
     background-color: #1b6147;
@@ -316,7 +413,9 @@ QPushButton#emergencyResetBtn {
     background-color: #5b1820;
     border: 1px solid #ef4444;
     color: #fee2e2;
+    font-size: 11px;
     font-weight: 700;
+    padding: 5px 5px;
 }
 QPushButton#emergencyResetBtn:hover {
     background-color: #781f29;
@@ -400,6 +499,27 @@ def _repolish(widget: QtWidgets.QWidget) -> None:
         style.polish(widget)
 
 
+def _set_dynamic_prop(widget: QtWidgets.QWidget, name: str, value: Any) -> bool:
+    """Update a Qt dynamic property and repolish ONLY when the value actually changed."""
+    if widget.property(name) == value:
+        return False
+    widget.setProperty(name, value)
+    _repolish(widget)
+    return True
+
+
+def _configure_compact_combo(combo: QtWidgets.QComboBox, min_chars: int = 6) -> None:
+    """Configure a narrow-dock-safe QComboBox that ignores long item text widths."""
+    combo.setMinimumContentsLength(min_chars)
+    combo.setSizePolicy(
+        QtWidgets.QSizePolicy.Policy.Ignored,
+        QtWidgets.QSizePolicy.Policy.Fixed,
+    )
+    combo.setSizeAdjustPolicy(
+        QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+    )
+
+
 def _extract_viewer_name(viewer: Any) -> str:
     if viewer is None:
         return ""
@@ -468,6 +588,7 @@ class _CollapsibleDrawer(QtWidgets.QWidget):
 
         self.toggle_button = QtWidgets.QPushButton(self)
         self.toggle_button.setObjectName("drawerToggle")
+        self.toggle_button.setMinimumWidth(0)
         self.toggle_button.setCheckable(True)
         self.toggle_button.setChecked(expanded)
         self.toggle_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
@@ -516,7 +637,11 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         super().__init__(parent)
         self.setObjectName("KarmaRTPanelWidget")
         self.setWindowTitle("Karma RT")
-        self.setMinimumWidth(330)
+        self.setMinimumWidth(345)
+        self.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Expanding,
+        )
         self.setStyleSheet(_PANEL_STYLESHEET)
 
         self._controller: Any = (
@@ -577,6 +702,9 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
     def auto_turbo_timer(self) -> QtCore.QTimer:
         return self._auto_turbo_timer
 
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(400, 760)
+
     def _register_listener(self) -> None:
         add_fn = getattr(self._controller, "add_listener", None)
         if callable(add_fn) and not self._listener_registered:
@@ -607,7 +735,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         scroll.setWidget(content)
 
         main_layout = QtWidgets.QVBoxLayout(content)
-        main_layout.setContentsMargins(8, 8, 8, 10)
+        main_layout.setContentsMargins(6, 6, 6, 8)
         main_layout.setSpacing(8)
 
         # ------------------------------------------------------------------
@@ -616,12 +744,17 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         hud_card = QtWidgets.QFrame(content)
         hud_card.setObjectName("hudCard")
         hud_layout = QtWidgets.QVBoxLayout(hud_card)
-        hud_layout.setContentsMargins(9, 9, 9, 9)
+        hud_layout.setContentsMargins(8, 8, 8, 8)
         hud_layout.setSpacing(6)
 
         header_row = QtWidgets.QHBoxLayout()
         header_row.setSpacing(6)
-        title_lbl = QtWidgets.QLabel("Karma RT v2.0", hud_card)
+        title_icon_lbl = QtWidgets.QLabel(hud_card)
+        title_icon = load_qicon("karmart_rt_power")
+        if not title_icon.isNull():
+            title_icon_lbl.setPixmap(title_icon.pixmap(18, 18))
+        header_row.addWidget(title_icon_lbl, 0)
+        title_lbl = QtWidgets.QLabel("Karma RT v3.1", hud_card)
         title_lbl.setObjectName("panelTitle")
         header_row.addWidget(title_lbl, 0)
         header_row.addStretch(1)
@@ -633,11 +766,26 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         header_row.addWidget(self.status_pill, 0)
         hud_layout.addLayout(header_row)
 
+        gpu_row = QtWidgets.QHBoxLayout()
+        gpu_row.setSpacing(6)
         self.gpu_badge = QtWidgets.QLabel("GPU: Probing...", hud_card)
         self.gpu_badge.setObjectName("gpuBadge")
         self.gpu_badge.setProperty("vramTone", "neutral")
         self.gpu_badge.setWordWrap(True)
-        hud_layout.addWidget(self.gpu_badge)
+        gpu_row.addWidget(self.gpu_badge, 1)
+
+        self.warm_optix_btn = QtWidgets.QPushButton("OptiX", hud_card)
+        self.warm_optix_btn.setObjectName("warmOptixBtn")
+        self.warm_optix_btn.setProperty("miniToggle", True)
+        self.warm_optix_btn.setMinimumWidth(0)
+        _apply_button_icon(self.warm_optix_btn, "karmart_optix_warm", 14)
+        self.warm_optix_btn.setToolTip(
+            "Launch Houdini 22 Karma XPU Kernel Pre-Compiler (karma_precompile_xpu) to eliminate cold-start stalls."
+        )
+        self.warm_optix_btn.clicked.connect(self._on_warm_optix_clicked)
+        self.warm_optix_btn.setVisible(False)
+        gpu_row.addWidget(self.warm_optix_btn, 0)
+        hud_layout.addLayout(gpu_row)
 
         self.meta_label = QtWidgets.QLabel("LOP: — · Settings: — · Denoiser: UNKNOWN", hud_card)
         self.meta_label.setObjectName("metaLabel")
@@ -669,6 +817,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
 
         self.unlock_orbit_btn = QtWidgets.QPushButton("Unlock Orbit", self.camera_lock_bar)
         self.unlock_orbit_btn.setObjectName("unlockOrbitBtn")
+        _apply_button_icon(self.unlock_orbit_btn, "karmart_overlays", 14)
         self.unlock_orbit_btn.setToolTip(
             "Unlock camera and switch viewport to an interactive orbit copy."
         )
@@ -685,22 +834,35 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         viewer_row.addWidget(viewer_lbl)
 
         self.viewer_combo = QtWidgets.QComboBox(hud_card)
-        self.viewer_combo.setMinimumContentsLength(10)
-        self.viewer_combo.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Ignored,
-            QtWidgets.QSizePolicy.Policy.Fixed,
-        )
-        self.viewer_combo.setSizeAdjustPolicy(
-            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
+        _configure_compact_combo(self.viewer_combo, min_chars=6)
         self.viewer_combo.currentIndexChanged.connect(self._on_viewer_changed)
         viewer_row.addWidget(self.viewer_combo, 1)
 
         self.refresh_btn = QtWidgets.QPushButton("Refresh", hud_card)
+        self.refresh_btn.setMinimumWidth(0)
+        _apply_button_icon(self.refresh_btn, "karmart_restore", 14)
         self.refresh_btn.setToolTip("Refresh Solaris Scene Viewer list and observed render state.")
         self.refresh_btn.clicked.connect(self._on_refresh_clicked)
         viewer_row.addWidget(self.refresh_btn, 0)
         hud_layout.addLayout(viewer_row)
+
+        # RenderPass selector row (visible automatically when stage defines RenderPasses)
+        self.render_pass_row_widget = QtWidgets.QWidget(hud_card)
+        pass_row = QtWidgets.QHBoxLayout(self.render_pass_row_widget)
+        pass_row.setContentsMargins(0, 0, 0, 0)
+        pass_row.setSpacing(6)
+        pass_lbl = QtWidgets.QLabel("Pass:", self.render_pass_row_widget)
+        pass_lbl.setObjectName("subtleLabel")
+        pass_row.addWidget(pass_lbl, 0)
+        self.render_pass_combo = QtWidgets.QComboBox(self.render_pass_row_widget)
+        _configure_compact_combo(self.render_pass_combo, min_chars=8)
+        self.render_pass_combo.setToolTip(
+            "Select active Solaris RenderPass and re-bind KarmaRT LOP:Custom overrides to its RenderSettings."
+        )
+        self.render_pass_combo.currentIndexChanged.connect(self._on_render_pass_changed)
+        pass_row.addWidget(self.render_pass_combo, 1)
+        self.render_pass_row_widget.setVisible(False)
+        hud_layout.addWidget(self.render_pass_row_widget)
 
         self.feedback_label = QtWidgets.QLabel("", hud_card)
         self.feedback_label.setObjectName("feedbackLabel")
@@ -712,13 +874,105 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         main_layout.addWidget(hud_card)
 
         # ------------------------------------------------------------------
-        # Tier 0 — Default Artist Controls
+        # Tier 0 — ADHD-Friendly Primary Surface
         # ------------------------------------------------------------------
         tier0_card = QtWidgets.QFrame(content)
         tier0_card.setObjectName("tierCard")
         tier0_layout = QtWidgets.QVBoxLayout(tier0_card)
-        tier0_layout.setContentsMargins(10, 10, 10, 10)
+        tier0_layout.setContentsMargins(8, 8, 8, 8)
         tier0_layout.setSpacing(8)
+
+        # Hero 1-Click RT Toggle (always visible first, clear ON/OFF state)
+        self.hero_rt_btn = QtWidgets.QPushButton(
+            "Enable RT · Karma XPU",
+            tier0_card,
+        )
+        self.hero_rt_btn.setObjectName("heroRtBtn")
+        self.hero_rt_btn.setProperty("heroState", "off")
+        self.hero_rt_btn.setMinimumWidth(0)
+        self.hero_rt_btn.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        _apply_button_icon(self.hero_rt_btn, "karmart_rt_power", 20)
+        self.hero_rt_btn.setToolTip(
+            "One-click toggle for Interactive Lookdev on the selected Karma engine with Viewport Materials & Render Purpose guaranteed ON."
+        )
+        self.hero_rt_btn.clicked.connect(self._on_hero_rt_clicked)
+        tier0_layout.addWidget(self.hero_rt_btn)
+
+        # Engine selector (live-switches Karma XPU <-> Karma CPU when active)
+        engine_row = QtWidgets.QHBoxLayout()
+        engine_row.setSpacing(6)
+        engine_lbl = QtWidgets.QLabel("Engine:", tier0_card)
+        engine_lbl.setObjectName("subtleLabel")
+        engine_row.addWidget(engine_lbl, 0)
+
+        self.engine_combo = QtWidgets.QComboBox(tier0_card)
+        _configure_compact_combo(self.engine_combo, min_chars=8)
+        self.engine_combo.addItem("Karma XPU", "Karma XPU")
+        self.engine_combo.addItem("Karma CPU", "Karma CPU")
+        self.engine_combo.setToolTip(
+            "Preferred Karma Hydra delegate (switching while active immediately updates RT with materials shown)."
+        )
+        self.engine_combo.currentIndexChanged.connect(self._on_engine_changed)
+        engine_row.addWidget(self.engine_combo, 1)
+        tier0_layout.addLayout(engine_row)
+
+        # Auto-appearing Amber Alert Bar whenever materials/render-purpose are suppressed
+        self.materials_alert_bar = QtWidgets.QFrame(tier0_card)
+        self.materials_alert_bar.setObjectName("materialsAlertBar")
+        mat_row = QtWidgets.QHBoxLayout(self.materials_alert_bar)
+        mat_row.setContentsMargins(8, 5, 8, 5)
+        mat_row.setSpacing(8)
+        self.materials_alert_label = QtWidgets.QLabel(
+            "Materials suppressed in viewport.",
+            self.materials_alert_bar,
+        )
+        self.materials_alert_label.setObjectName("materialsAlertLabel")
+        self.materials_alert_label.setWordWrap(True)
+        mat_row.addWidget(self.materials_alert_label, 1)
+
+        self.show_materials_btn = QtWidgets.QPushButton(
+            "Show Materials",
+            self.materials_alert_bar,
+        )
+        self.show_materials_btn.setObjectName("showMaterialsBtn")
+        self.show_materials_btn.setMinimumWidth(0)
+        _apply_button_icon(self.show_materials_btn, "karmart_materials_on", 14)
+        self.show_materials_btn.setToolTip(
+            "Force Viewport Materials, Render Purpose, Smooth Shading, and Scene Lights ON."
+        )
+        self.show_materials_btn.clicked.connect(self._on_show_materials_clicked)
+        mat_row.addWidget(self.show_materials_btn, 0)
+        self.materials_alert_bar.setVisible(False)
+        tier0_layout.addWidget(self.materials_alert_bar)
+
+        # Auto-appearing Working-Memory Active Tweaks Strip
+        self.active_tweaks_bar = QtWidgets.QFrame(tier0_card)
+        self.active_tweaks_bar.setObjectName("activeTweaksBar")
+        tw_row = QtWidgets.QHBoxLayout(self.active_tweaks_bar)
+        tw_row.setContentsMargins(8, 5, 8, 5)
+        tw_row.setSpacing(8)
+        self.active_tweaks_label = QtWidgets.QLabel(
+            "Active Tweaks: None",
+            self.active_tweaks_bar,
+        )
+        self.active_tweaks_label.setObjectName("activeTweaksLabel")
+        self.active_tweaks_label.setWordWrap(True)
+        tw_row.addWidget(self.active_tweaks_label, 1)
+
+        self.reset_tweaks_btn = QtWidgets.QPushButton(
+            "Clear Tweaks",
+            self.active_tweaks_bar,
+        )
+        self.reset_tweaks_btn.setObjectName("resetTweaksBtn")
+        self.reset_tweaks_btn.setMinimumWidth(0)
+        _apply_button_icon(self.reset_tweaks_btn, "karmart_reset", 14)
+        self.reset_tweaks_btn.setToolTip(
+            "Reset temporary viewport tweaks (crop, lighting override, proxy, freeze, solo, clamps) without leaving RT."
+        )
+        self.reset_tweaks_btn.clicked.connect(self._on_reset_tweaks_clicked)
+        tw_row.addWidget(self.reset_tweaks_btn, 0)
+        self.active_tweaks_bar.setVisible(False)
+        tier0_layout.addWidget(self.active_tweaks_bar)
 
         presets_header = QtWidgets.QLabel("LOOKDEV PRESETS (ZERO-RESTART)", tier0_card)
         presets_header.setObjectName("sectionHeader")
@@ -732,6 +986,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             btn.setCheckable(True)
             btn.setProperty("presetButton", True)
             btn.setMinimumWidth(0)
+            _apply_button_icon(btn, _PRESET_ICON_NAMES.get(preset_id, "karmart_lookdev"), 18)
             spec = self._preset_specs.get(preset_id)
             if spec is not None:
                 btn.setToolTip(spec.description)
@@ -745,114 +1000,6 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             else:
                 preset_grid.addWidget(btn, idx // 2, idx % 2)
         tier0_layout.addLayout(preset_grid)
-
-        # Speed Multipliers (Focus Crop & Session Resolution Scale — zero-restart)
-        speed_row = QtWidgets.QHBoxLayout()
-        speed_row.setSpacing(6)
-
-        crop_lbl = QtWidgets.QLabel("Crop:", tier0_card)
-        crop_lbl.setObjectName("subtleLabel")
-        speed_row.addWidget(crop_lbl, 0)
-
-        self.focus_crop_combo = QtWidgets.QComboBox(tier0_card)
-        self.focus_crop_combo.setMinimumContentsLength(8)
-        self.focus_crop_combo.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Ignored,
-            QtWidgets.QSizePolicy.Policy.Fixed,
-        )
-        for crop_key, (crop_label, _ndc) in FOCUS_CROP_REGIONS.items():
-            self.focus_crop_combo.addItem(crop_label, crop_key)
-        self.focus_crop_combo.setToolTip(
-            "Zero-restart dataWindowNDC Focus Crop (Center 50% = 4x fewer pixels, Center 33% = 9x fewer)."
-        )
-        self.focus_crop_combo.currentIndexChanged.connect(self._on_focus_crop_changed)
-        speed_row.addWidget(self.focus_crop_combo, 1)
-
-        scale_lbl = QtWidgets.QLabel("Res:", tier0_card)
-        scale_lbl.setObjectName("subtleLabel")
-        speed_row.addWidget(scale_lbl, 0)
-
-        self.res_scale_combo = QtWidgets.QComboBox(tier0_card)
-        for scale_val in SUPPORTED_RESOLUTION_SCALES:
-            pct = int(round(scale_val * 100))
-            self.res_scale_combo.addItem(f"{pct}%", float(scale_val))
-        self.res_scale_combo.setToolTip(
-            "Zero-restart viewport resolution multiplier on LOP:Custom (production resolution untouched)."
-        )
-        self.res_scale_combo.currentIndexChanged.connect(self._on_res_scale_changed)
-        speed_row.addWidget(self.res_scale_combo, 0)
-        tier0_layout.addLayout(speed_row)
-
-        # Solaris Stage Acceleration Strip (Freeze VP, Pin Stage, Solo Selected)
-        stage_row = QtWidgets.QHBoxLayout()
-        stage_row.setSpacing(5)
-
-        self.freeze_vp_btn = QtWidgets.QPushButton("Freeze", tier0_card)
-        self.freeze_vp_btn.setCheckable(True)
-        self.freeze_vp_btn.setProperty("miniToggle", True)
-        self.freeze_vp_btn.setMinimumWidth(0)
-        self.freeze_vp_btn.setToolTip(
-            "Freeze viewport USD updates (setSceneGraphStageLocked) while editing upstream LOPs."
-        )
-        self.freeze_vp_btn.clicked.connect(self._on_freeze_vp_clicked)
-        stage_row.addWidget(self.freeze_vp_btn, 1)
-
-        self.pin_stage_btn = QtWidgets.QPushButton("Pin", tier0_card)
-        self.pin_stage_btn.setCheckable(True)
-        self.pin_stage_btn.setProperty("miniToggle", True)
-        self.pin_stage_btn.setMinimumWidth(0)
-        self.pin_stage_btn.setToolTip(
-            "Pin stage to Display Flag (panesFollowCurrentNode=False) so selecting upstream LOPs never recomposes."
-        )
-        self.pin_stage_btn.clicked.connect(self._on_pin_stage_clicked)
-        stage_row.addWidget(self.pin_stage_btn, 1)
-
-        self.solo_geo_btn = QtWidgets.QPushButton("Solo G", tier0_card)
-        self.solo_geo_btn.setProperty("miniToggle", True)
-        self.solo_geo_btn.setMinimumWidth(0)
-        self.solo_geo_btn.setToolTip(
-            "Non-destructively solo selected Scene Graph geometry (zero USD recomposition)."
-        )
-        self.solo_geo_btn.clicked.connect(self._on_solo_geo_clicked)
-        stage_row.addWidget(self.solo_geo_btn, 1)
-
-        self.solo_lights_btn = QtWidgets.QPushButton("Solo L", tier0_card)
-        self.solo_lights_btn.setProperty("miniToggle", True)
-        self.solo_lights_btn.setMinimumWidth(0)
-        self.solo_lights_btn.setToolTip(
-            "Non-destructively solo selected Scene Graph lights."
-        )
-        self.solo_lights_btn.clicked.connect(self._on_solo_lights_clicked)
-        stage_row.addWidget(self.solo_lights_btn, 1)
-
-        self.unsolo_btn = QtWidgets.QPushButton("Clear", tier0_card)
-        self.unsolo_btn.setProperty("miniToggle", True)
-        self.unsolo_btn.setMinimumWidth(0)
-        self.unsolo_btn.setToolTip("Clear viewport Solo Geometry and Solo Lights overrides.")
-        self.unsolo_btn.clicked.connect(self._on_unsolo_clicked)
-        stage_row.addWidget(self.unsolo_btn, 1)
-        tier0_layout.addLayout(stage_row)
-
-        # Engine selector + live toggles
-        engine_row = QtWidgets.QHBoxLayout()
-        engine_row.setSpacing(6)
-        engine_lbl = QtWidgets.QLabel("Engine:", tier0_card)
-        engine_lbl.setObjectName("subtleLabel")
-        engine_row.addWidget(engine_lbl)
-
-        self.engine_combo = QtWidgets.QComboBox(tier0_card)
-        self.engine_combo.setMinimumContentsLength(6)
-        self.engine_combo.setSizePolicy(
-            QtWidgets.QSizePolicy.Policy.Ignored,
-            QtWidgets.QSizePolicy.Policy.Fixed,
-        )
-        self.engine_combo.addItem("Karma XPU", "Karma XPU")
-        self.engine_combo.addItem("Karma CPU", "Karma CPU")
-        self.engine_combo.setToolTip(
-            "Preferred Karma Hydra delegate for Live Draft, Interactive Lookdev, and Final Parity."
-        )
-        engine_row.addWidget(self.engine_combo, 1)
-        tier0_layout.addLayout(engine_row)
 
         self.auto_turbo_checkbox = QtWidgets.QCheckBox(
             "Auto-Turbo on Tumble/Edit", tier0_card
@@ -884,40 +1031,229 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         toggles_row.addWidget(self.render_stats_checkbox)
         tier0_layout.addLayout(toggles_row)
 
-        # Direct Action Row
+        # Progressive Disclosure Drawer for Stage Boosters & Shading Tweaks
+        self.boosters_drawer = _CollapsibleDrawer(
+            "Stage Boosters && Tweaks",
+            expanded=False,
+            parent=tier0_card,
+        )
+        bd = self.boosters_drawer.content_layout
+
+        # Speed Multipliers (Focus Crop & Session Resolution Scale — zero-restart)
+        speed_row = QtWidgets.QHBoxLayout()
+        speed_row.setSpacing(6)
+
+        crop_lbl = QtWidgets.QLabel("Crop:", self.boosters_drawer.body)
+        crop_lbl.setObjectName("subtleLabel")
+        speed_row.addWidget(crop_lbl, 0)
+
+        self.focus_crop_combo = QtWidgets.QComboBox(self.boosters_drawer.body)
+        _configure_compact_combo(self.focus_crop_combo, min_chars=8)
+        for crop_key, (crop_label, _ndc) in FOCUS_CROP_REGIONS.items():
+            self.focus_crop_combo.addItem(crop_label, crop_key)
+        self.focus_crop_combo.setToolTip(
+            "Zero-restart dataWindowNDC Focus Crop (Center 50% = 4x fewer pixels, Center 33% = 9x fewer)."
+        )
+        self.focus_crop_combo.currentIndexChanged.connect(self._on_focus_crop_changed)
+        speed_row.addWidget(self.focus_crop_combo, 1)
+
+        scale_lbl = QtWidgets.QLabel("Res:", self.boosters_drawer.body)
+        scale_lbl.setObjectName("subtleLabel")
+        speed_row.addWidget(scale_lbl, 0)
+
+        self.res_scale_combo = QtWidgets.QComboBox(self.boosters_drawer.body)
+        for scale_val in SUPPORTED_RESOLUTION_SCALES:
+            pct = int(round(scale_val * 100))
+            self.res_scale_combo.addItem(f"{pct}%", float(scale_val))
+        self.res_scale_combo.setToolTip(
+            "Zero-restart viewport resolution multiplier on LOP:Custom (production resolution untouched)."
+        )
+        self.res_scale_combo.currentIndexChanged.connect(self._on_res_scale_changed)
+        speed_row.addWidget(self.res_scale_combo, 0)
+        bd.addLayout(speed_row)
+
+        # Dedicated Full-Width Lighting Diagnostic row (prevents "Scene Ligh..." truncation)
+        light_row = QtWidgets.QHBoxLayout()
+        light_row.setSpacing(6)
+
+        light_lbl = QtWidgets.QLabel("Light:", self.boosters_drawer.body)
+        light_lbl.setObjectName("subtleLabel")
+        light_row.addWidget(light_lbl, 0)
+
+        self.lighting_mode_combo = QtWidgets.QComboBox(self.boosters_drawer.body)
+        _configure_compact_combo(self.lighting_mode_combo, min_chars=10)
+        for mode_key, (mode_label, _ov) in LIGHTING_DIAGNOSTIC_MODES.items():
+            self.lighting_mode_combo.addItem(mode_label, mode_key)
+        self.lighting_mode_combo.setToolTip(
+            "Zero-restart Lookdev Lighting Diagnostic Mode (Scene, Headlight AO, Studio Dome, Emissive Only, Unlit Albedo)."
+        )
+        self.lighting_mode_combo.currentIndexChanged.connect(self._on_lighting_mode_changed)
+        light_row.addWidget(self.lighting_mode_combo, 1)
+        bd.addLayout(light_row)
+
+        # Purpose / Ray-Budget Modifiers Row
+        modifier_row = QtWidgets.QHBoxLayout()
+        modifier_row.setSpacing(6)
+
+        self.purpose_btn = QtWidgets.QPushButton("Proxy Geo", self.boosters_drawer.body)
+        self.purpose_btn.setCheckable(True)
+        self.purpose_btn.setProperty("miniToggle", True)
+        self.purpose_btn.setMinimumWidth(0)
+        _apply_button_icon(self.purpose_btn, "karmart_proxy_cube", 14)
+        self.purpose_btn.setToolTip(
+            "Switch Hydra includedPurposes between Render and Proxy geometry (zero-restart)."
+        )
+        self.purpose_btn.clicked.connect(self._on_purpose_btn_clicked)
+        modifier_row.addWidget(self.purpose_btn, 1)
+
+        self.ray_clamp_btn = QtWidgets.QPushButton("Ray Clamp", self.boosters_drawer.body)
+        self.ray_clamp_btn.setCheckable(True)
+        self.ray_clamp_btn.setProperty("miniToggle", True)
+        self.ray_clamp_btn.setMinimumWidth(0)
+        _apply_button_icon(self.ray_clamp_btn, "karmart_turbo", 14)
+        self.ray_clamp_btn.setToolTip(
+            "Opt-in Ray-Budget Clamp (diffuse=1, reflect=1, refract=2, vol=0). Triggers 1x Karma restart."
+        )
+        self.ray_clamp_btn.clicked.connect(self._on_ray_clamp_clicked)
+        modifier_row.addWidget(self.ray_clamp_btn, 1)
+        bd.addLayout(modifier_row)
+
+        # Solaris Stage Acceleration Grid (4x2 layout — never clips in narrow docks)
+        stage_grid = QtWidgets.QGridLayout()
+        stage_grid.setSpacing(5)
+
+        self.freeze_vp_btn = QtWidgets.QPushButton("Freeze", self.boosters_drawer.body)
+        self.freeze_vp_btn.setCheckable(True)
+        self.freeze_vp_btn.setProperty("miniToggle", True)
+        self.freeze_vp_btn.setMinimumWidth(0)
+        _apply_button_icon(self.freeze_vp_btn, "karmart_freeze", 14)
+        self.freeze_vp_btn.setToolTip(
+            "Freeze viewport USD updates (setSceneGraphStageLocked) while editing upstream LOPs."
+        )
+        self.freeze_vp_btn.clicked.connect(self._on_freeze_vp_clicked)
+        stage_grid.addWidget(self.freeze_vp_btn, 0, 0)
+
+        self.pin_stage_btn = QtWidgets.QPushButton("Pin", self.boosters_drawer.body)
+        self.pin_stage_btn.setCheckable(True)
+        self.pin_stage_btn.setProperty("miniToggle", True)
+        self.pin_stage_btn.setMinimumWidth(0)
+        _apply_button_icon(self.pin_stage_btn, "karmart_pin", 14)
+        self.pin_stage_btn.setToolTip(
+            "Pin stage to Display Flag (panesFollowCurrentNode=False) so selecting upstream LOPs never recomposes."
+        )
+        self.pin_stage_btn.clicked.connect(self._on_pin_stage_clicked)
+        stage_grid.addWidget(self.pin_stage_btn, 0, 1)
+
+        self.payload_btn = QtWidgets.QPushButton("Payloads", self.boosters_drawer.body)
+        self.payload_btn.setCheckable(True)
+        self.payload_btn.setProperty("miniToggle", True)
+        self.payload_btn.setMinimumWidth(0)
+        _apply_button_icon(self.payload_btn, "karmart_payload", 14)
+        self.payload_btn.setToolTip(
+            "Non-destructively isolate selected USD payloads via LopViewportLoadMasks (uncheck to restore all payloads)."
+        )
+        self.payload_btn.clicked.connect(self._on_payload_btn_clicked)
+        stage_grid.addWidget(self.payload_btn, 1, 0)
+
+        self.bbox_btn = QtWidgets.QPushButton("BBox", self.boosters_drawer.body)
+        self.bbox_btn.setCheckable(True)
+        self.bbox_btn.setProperty("miniToggle", True)
+        self.bbox_btn.setMinimumWidth(0)
+        _apply_button_icon(self.bbox_btn, "karmart_proxy_cube", 14)
+        self.bbox_btn.setToolTip(
+            "Switch selected Scene Graph prims to bounding-box drawMode proxy (click again to clear BBox proxies)."
+        )
+        self.bbox_btn.clicked.connect(self._on_bbox_btn_clicked)
+        stage_grid.addWidget(self.bbox_btn, 1, 1)
+
+        self.solo_geo_btn = QtWidgets.QPushButton("Solo G", self.boosters_drawer.body)
+        self.solo_geo_btn.setProperty("miniToggle", True)
+        self.solo_geo_btn.setMinimumWidth(0)
+        _apply_button_icon(self.solo_geo_btn, "karmart_solo", 14)
+        self.solo_geo_btn.setToolTip(
+            "Non-destructively solo selected Scene Graph geometry (zero USD recomposition)."
+        )
+        self.solo_geo_btn.clicked.connect(self._on_solo_geo_clicked)
+        stage_grid.addWidget(self.solo_geo_btn, 2, 0)
+
+        self.solo_lights_btn = QtWidgets.QPushButton("Solo L", self.boosters_drawer.body)
+        self.solo_lights_btn.setProperty("miniToggle", True)
+        self.solo_lights_btn.setMinimumWidth(0)
+        _apply_button_icon(self.solo_lights_btn, "karmart_light_mode", 14)
+        self.solo_lights_btn.setToolTip(
+            "Non-destructively solo selected Scene Graph lights."
+        )
+        self.solo_lights_btn.clicked.connect(self._on_solo_lights_clicked)
+        stage_grid.addWidget(self.solo_lights_btn, 2, 1)
+
+        self.unsolo_btn = QtWidgets.QPushButton("Unsolo", self.boosters_drawer.body)
+        self.unsolo_btn.setProperty("miniToggle", True)
+        self.unsolo_btn.setMinimumWidth(0)
+        _apply_button_icon(self.unsolo_btn, "karmart_overlays", 14)
+        self.unsolo_btn.setToolTip("Clear viewport Solo Geometry and Solo Lights overrides.")
+        self.unsolo_btn.clicked.connect(self._on_unsolo_clicked)
+        stage_grid.addWidget(self.unsolo_btn, 3, 0)
+
+        self.gallery_btn = QtWidgets.QPushButton("Gallery", self.boosters_drawer.body)
+        self.gallery_btn.setProperty("miniToggle", True)
+        self.gallery_btn.setMinimumWidth(0)
+        _apply_button_icon(self.gallery_btn, "karmart_gallery", 14)
+        self.gallery_btn.setToolTip("Open Solaris Render Gallery tab.")
+        self.gallery_btn.clicked.connect(self._on_gallery_clicked)
+        stage_grid.addWidget(self.gallery_btn, 3, 1)
+
+        bd.addLayout(stage_grid)
+        tier0_layout.addWidget(self.boosters_drawer)
+
+        # Direct Action Grid (2x2 ADHD-friendly layout — never clips in narrow docks)
         actions_header = QtWidgets.QLabel("SESSION CONTROLS", tier0_card)
         actions_header.setObjectName("sectionHeader")
         tier0_layout.addWidget(actions_header)
 
-        direct_row = QtWidgets.QHBoxLayout()
-        direct_row.setSpacing(6)
+        direct_grid = QtWidgets.QGridLayout()
+        direct_grid.setSpacing(6)
 
         self.pause_btn = QtWidgets.QPushButton("Pause", tier0_card)
+        self.pause_btn.setMinimumWidth(0)
+        _apply_button_icon(self.pause_btn, "karmart_pause", 15)
         self.pause_btn.setToolTip("Pause or resume interactive Hydra viewport rendering.")
         self.pause_btn.clicked.connect(self._on_pause_clicked)
-        direct_row.addWidget(self.pause_btn, 1)
+        direct_grid.addWidget(self.pause_btn, 0, 0)
 
-        self.snapshot_btn = QtWidgets.QPushButton("Quick Snapshot", tier0_card)
+        self.snapshot_btn = QtWidgets.QPushButton("Snapshot", tier0_card)
+        self.snapshot_btn.setMinimumWidth(0)
+        _apply_button_icon(self.snapshot_btn, "karmart_snapshot", 15)
         self.snapshot_btn.setToolTip("Capture a quick Solaris viewport snapshot.")
         self.snapshot_btn.clicked.connect(self._on_snapshot_clicked)
-        direct_row.addWidget(self.snapshot_btn, 1)
+        direct_grid.addWidget(self.snapshot_btn, 0, 1)
+
+        self.ab_compare_btn = QtWidgets.QPushButton("A/B (0)", tier0_card)
+        self.ab_compare_btn.setMinimumWidth(0)
+        self.ab_compare_btn.setEnabled(False)
+        _apply_button_icon(self.ab_compare_btn, "karmart_gallery", 15)
+        self.ab_compare_btn.setToolTip("Open side-by-side / A-B Snapshot Comparator.")
+        self.ab_compare_btn.clicked.connect(self._on_ab_compare_clicked)
+        direct_grid.addWidget(self.ab_compare_btn, 1, 0)
 
         self.disk_yield_btn = QtWidgets.QPushButton("Disk Yield", tier0_card)
-        self.disk_yield_btn.setToolTip("Yield Karma XPU VRAM for USD Render ROP Disk Render")
+        self.disk_yield_btn.setMinimumWidth(0)
+        _apply_button_icon(self.disk_yield_btn, "karmart_yield", 15)
         self.disk_yield_btn.setToolTip(
             "Pause/release interactive Karma GPU memory for disk renders and resume cleanly afterwards."
         )
         self.disk_yield_btn.clicked.connect(self._on_disk_yield_clicked)
-        direct_row.addWidget(self.disk_yield_btn, 1)
-        tier0_layout.addLayout(direct_row)
+        direct_grid.addWidget(self.disk_yield_btn, 1, 1)
+        tier0_layout.addLayout(direct_grid)
 
         # Always-enabled high-contrast safety row
         safety_row = QtWidgets.QHBoxLayout()
         safety_row.setSpacing(6)
 
-        self.restore_btn = QtWidgets.QPushButton("Restore Production", tier0_card)
+        self.restore_btn = QtWidgets.QPushButton("Restore Scene", tier0_card)
         self.restore_btn.setObjectName("restoreBtn")
+        self.restore_btn.setMinimumWidth(0)
         self.restore_btn.setEnabled(True)
+        _apply_button_icon(self.restore_btn, "karmart_restore", 14)
         self.restore_btn.setToolTip(
             "Remove Karma RT LOP:Custom overrides and restore the prior renderer cleanly."
         )
@@ -926,7 +1262,9 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
 
         self.emergency_reset_btn = QtWidgets.QPushButton("Emergency Reset", tier0_card)
         self.emergency_reset_btn.setObjectName("emergencyResetBtn")
+        self.emergency_reset_btn.setMinimumWidth(0)
         self.emergency_reset_btn.setEnabled(True)
+        _apply_button_icon(self.emergency_reset_btn, "karmart_reset", 14)
         self.emergency_reset_btn.setToolTip(
             "Force-clear all Karma RT session overrides, overlays, Auto-Turbo timers, and locks."
         )
@@ -940,7 +1278,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         # Tier 1 — Collapsible Preview Diff & H22 Scene Advisor Drawer
         # ------------------------------------------------------------------
         self.tier1_drawer = _CollapsibleDrawer(
-            "Preview Diff && H22 Scene Advisor",
+            "Preview Diff && Scene Advisor",
             expanded=False,
             parent=content,
         )
@@ -949,6 +1287,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         diff_header_row = QtWidgets.QHBoxLayout()
         diff_header_row.setSpacing(6)
         self.preview_preset_combo = QtWidgets.QComboBox(self.tier1_drawer.body)
+        _configure_compact_combo(self.preview_preset_combo, min_chars=8)
         for preset_id, _label, _delegate in _PRESET_BUTTON_SPECS:
             spec = self._preset_specs.get(preset_id)
             combo_label = spec.label if spec is not None else preset_id
@@ -959,6 +1298,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         self.preview_diff_btn = QtWidgets.QPushButton(
             "Preview Diff (Dry-Run)", self.tier1_drawer.body
         )
+        _apply_button_icon(self.preview_diff_btn, "karmart_overlays", 14)
         self.preview_diff_btn.clicked.connect(self._on_preview_diff_clicked)
         diff_header_row.addWidget(self.preview_diff_btn)
 
@@ -967,6 +1307,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         )
         self.apply_verified_btn.setObjectName("applyVerifiedBtn")
         self.apply_verified_btn.setEnabled(False)
+        _apply_button_icon(self.apply_verified_btn, "karmart_final_target", 14)
         self.apply_verified_btn.clicked.connect(self._on_apply_verified_clicked)
         diff_header_row.addWidget(self.apply_verified_btn)
         t1.addLayout(diff_header_row)
@@ -1027,7 +1368,22 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         self.advisories_list.setWordWrap(True)
         self.advisories_list.setMinimumHeight(130)
         self.advisories_list.setMaximumHeight(220)
+        self.advisories_list.currentItemChanged.connect(self._on_advisory_selection_changed)
         t1.addWidget(self.advisories_list)
+
+        quick_fix_row = QtWidgets.QHBoxLayout()
+        quick_fix_row.setSpacing(6)
+        self.apply_quick_fix_btn = QtWidgets.QPushButton(
+            "Apply Quick-Fix", self.tier1_drawer.body
+        )
+        self.apply_quick_fix_btn.setObjectName("applyVerifiedBtn")
+        self.apply_quick_fix_btn.setEnabled(False)
+        self.apply_quick_fix_btn.setToolTip(
+            "Apply 1-click zero-restart viewport fix for the selected H22 Scene Advisory."
+        )
+        self.apply_quick_fix_btn.clicked.connect(self._on_apply_quick_fix_clicked)
+        quick_fix_row.addWidget(self.apply_quick_fix_btn, 1)
+        t1.addLayout(quick_fix_row)
 
         main_layout.addWidget(self.tier1_drawer)
 
@@ -1035,7 +1391,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         # Tier 2 — Collapsible TD Diagnostics Drawer
         # ------------------------------------------------------------------
         self.tier2_drawer = _CollapsibleDrawer(
-            "TD Diagnostics (Preflight && Ledger)",
+            "TD Diagnostics && Ledger",
             expanded=False,
             parent=content,
         )
@@ -1124,8 +1480,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             self.feedback_label.setVisible(False)
             return
         self.feedback_label.setText(cleaned)
-        self.feedback_label.setProperty("feedbackTone", tone)
-        _repolish(self.feedback_label)
+        _set_dynamic_prop(self.feedback_label, "feedbackTone", tone)
         self.feedback_label.setVisible(True)
 
     def refresh_viewers(self) -> tuple[str, ...]:
@@ -1229,11 +1584,11 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             pill_tone = "vulkan"
 
         pill_text = f"{observed_delegate} · {short_state}" if observed_delegate else short_state
-        self.status_pill.setText(pill_text)
-        self.status_pill.setProperty("pillTone", pill_tone)
-        _repolish(self.status_pill)
+        if self.status_pill.text() != pill_text:
+            self.status_pill.setText(pill_text)
+        _set_dynamic_prop(self.status_pill, "pillTone", pill_tone)
 
-        # 1b. Live GPU / VRAM / Driver / OptiX Health Badge
+        # 1b. Live GPU / VRAM / Driver / OptiX Health Badge & Warm OptiX action
         vram_risk = str(getattr(snapshot, "vram_eviction_risk", "UNKNOWN") or "UNKNOWN").upper()
         if vram_risk == "CRITICAL":
             vram_tone = "critical"
@@ -1243,9 +1598,36 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             vram_tone = "ok"
         else:
             vram_tone = "neutral"
-        self.gpu_badge.setText(f"GPU: {xpu_summary}")
-        self.gpu_badge.setProperty("vramTone", vram_tone)
-        _repolish(self.gpu_badge)
+        gpu_text = f"GPU: {xpu_summary}"
+        if self.gpu_badge.text() != gpu_text:
+            self.gpu_badge.setText(gpu_text)
+        _set_dynamic_prop(self.gpu_badge, "vramTone", vram_tone)
+        optix_ready = getattr(snapshot, "optix_cache_ready", None)
+        self.warm_optix_btn.setVisible(optix_ready is False)
+
+        # 1c. Sync Multi-RenderPass selector row when passes exist
+        render_passes = tuple(getattr(snapshot, "available_render_passes", ()) or ())
+        active_pass = str(getattr(snapshot, "active_render_pass", "") or "").strip()
+        self.render_pass_row_widget.setVisible(bool(render_passes))
+        if render_passes:
+            blocker = QtCore.QSignalBlocker(self.render_pass_combo)
+            try:
+                existing_passes = [
+                    self.render_pass_combo.itemData(i)
+                    for i in range(self.render_pass_combo.count())
+                ]
+                desired_passes = ["", *render_passes]
+                if existing_passes != desired_passes:
+                    self.render_pass_combo.clear()
+                    self.render_pass_combo.addItem("(Default Stage Pass)", "")
+                    for p_path in render_passes:
+                        short_p = p_path.rsplit("/", 1)[-1] or p_path
+                        self.render_pass_combo.addItem(short_p, p_path)
+                idx = self.render_pass_combo.findData(active_pass)
+                if idx >= 0:
+                    self.render_pass_combo.setCurrentIndex(idx)
+            finally:
+                del blocker
 
         # 2. Metadata summary line
         usd_flt_tag = (
@@ -1261,12 +1643,13 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         # 3. Emerald safety badge
         self.override_badge.setVisible(override_active)
         if final_untouched:
-            self.override_badge.setText("VIEWPORT OVERRIDE ACTIVE · FINAL RENDER UNTOUCHED")
-            self.override_badge.setProperty("safetyTone", "ok")
+            if self.override_badge.text() != "VIEWPORT OVERRIDE ACTIVE · FINAL RENDER UNTOUCHED":
+                self.override_badge.setText("VIEWPORT OVERRIDE ACTIVE · FINAL RENDER UNTOUCHED")
+            _set_dynamic_prop(self.override_badge, "safetyTone", "ok")
         else:
-            self.override_badge.setText("VIEWPORT OVERRIDE ACTIVE · CHECK FINAL RENDER")
-            self.override_badge.setProperty("safetyTone", "warn")
-        _repolish(self.override_badge)
+            if self.override_badge.text() != "VIEWPORT OVERRIDE ACTIVE · CHECK FINAL RENDER":
+                self.override_badge.setText("VIEWPORT OVERRIDE ACTIVE · CHECK FINAL RENDER")
+            _set_dynamic_prop(self.override_badge, "safetyTone", "warn")
 
         # 4. Amber Camera Lock warning bar
         self.camera_lock_bar.setVisible(camera_locked)
@@ -1274,13 +1657,56 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             cam_display = camera_path if camera_path else "<locked viewport camera>"
             self.camera_lock_label.setText(f"CAM LOCKED: {cam_display}")
 
-        # 5. Preset active check highlights
+        # 5. Hero 1-click toggle, engine sync, Material Alert, Active Tweaks, & Presets
         is_active_session = state in (
             state_cls.ACTIVE_IDLE,
             state_cls.ACTIVE_TURBO_INTERACT,
             state_cls.ACTIVE_PAUSED,
             state_cls.ACTIVE_DISK_RENDER_YIELD,
         )
+        if observed_delegate in ("Karma XPU", "Karma CPU"):
+            eng_idx = self.engine_combo.findData(observed_delegate)
+            if eng_idx >= 0 and self.engine_combo.currentIndex() != eng_idx:
+                blocker = QtCore.QSignalBlocker(self.engine_combo)
+                try:
+                    self.engine_combo.setCurrentIndex(eng_idx)
+                finally:
+                    del blocker
+
+        if is_active_session:
+            active_eng = observed_delegate or self.selected_engine()
+            self.hero_rt_btn.setText(f"RT ON · {active_eng}  (Restore)")
+            _set_dynamic_prop(self.hero_rt_btn, "heroState", "on")
+            _apply_button_icon(
+                self.hero_rt_btn,
+                "karmart_turbo" if turbo_engaged else "karmart_rt_power",
+                20,
+            )
+        elif state in (state_cls.DEGRADED, state_cls.UNAVAILABLE):
+            self.hero_rt_btn.setText(f"Retry RT · {self.selected_engine()}")
+            _set_dynamic_prop(self.hero_rt_btn, "heroState", "degraded")
+            _apply_button_icon(self.hero_rt_btn, "karmart_rt_power", 20)
+        else:
+            self.hero_rt_btn.setText(f"Enable RT · {self.selected_engine()}")
+            _set_dynamic_prop(self.hero_rt_btn, "heroState", "off")
+            _apply_button_icon(self.hero_rt_btn, "karmart_rt_power", 20)
+
+        materials_visible = bool(getattr(snapshot, "materials_visible", True))
+        materials_note = str(getattr(snapshot, "materials_status_note", "") or "").strip()
+        self.materials_alert_bar.setVisible(not materials_visible)
+        if not materials_visible:
+            self.materials_alert_label.setText(
+                materials_note or "Viewport materials are suppressed."
+            )
+
+        active_tweaks = tuple(getattr(snapshot, "active_tweaks", ()) or ())
+        self.active_tweaks_bar.setVisible(bool(active_tweaks))
+        if active_tweaks:
+            self.active_tweaks_label.setText("Active Tweaks: " + " · ".join(active_tweaks))
+        self.boosters_drawer.set_badge(
+            f"{len(active_tweaks)} active" if active_tweaks else ""
+        )
+
         for pid, btn in self.preset_buttons.items():
             blocker = QtCore.QSignalBlocker(btn)
             try:
@@ -1343,8 +1769,51 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         self.solo_lights_btn.setText(f"L({solo_lgt_n})" if solo_lgt_n > 0 else "Solo L")
         self.unsolo_btn.setEnabled(solo_geo_n > 0 or solo_lgt_n > 0)
 
+        lighting_mode = str(getattr(snapshot, "lighting_mode", "scene") or "scene")
+        blocker = QtCore.QSignalBlocker(self.lighting_mode_combo)
+        try:
+            idx = self.lighting_mode_combo.findData(lighting_mode)
+            if idx >= 0:
+                self.lighting_mode_combo.setCurrentIndex(idx)
+        finally:
+            del blocker
+
+        purpose_is_proxy = str(getattr(snapshot, "purpose_mode", "render") or "render") == "proxy"
+        blocker = QtCore.QSignalBlocker(self.purpose_btn)
+        try:
+            self.purpose_btn.setChecked(purpose_is_proxy)
+        finally:
+            del blocker
+
+        ray_clamp = bool(getattr(snapshot, "ray_budget_clamp", False))
+        blocker = QtCore.QSignalBlocker(self.ray_clamp_btn)
+        try:
+            self.ray_clamp_btn.setChecked(ray_clamp)
+        finally:
+            del blocker
+
+        payload_isolated = bool(getattr(snapshot, "payload_isolated", False))
+        blocker = QtCore.QSignalBlocker(self.payload_btn)
+        try:
+            self.payload_btn.setChecked(payload_isolated)
+        finally:
+            del blocker
+
+        bbox_count = int(getattr(snapshot, "draw_mode_proxy_count", 0) or 0)
+        blocker = QtCore.QSignalBlocker(self.bbox_btn)
+        try:
+            self.bbox_btn.setChecked(bbox_count > 0)
+            self.bbox_btn.setText(f"BBox({bbox_count})" if bbox_count > 0 else "BBox")
+        finally:
+            del blocker
+
+        snap_count = int(getattr(snapshot, "snapshot_count", 0) or 0)
+        self.ab_compare_btn.setText(f"A/B ({snap_count})")
+        self.ab_compare_btn.setEnabled(snap_count >= 1)
+
         # 7. Pause & Disk Render Yield dynamic button text
         self.pause_btn.setText("Resume" if paused else "Pause")
+        _apply_button_icon(self.pause_btn, "karmart_rt_power" if paused else "karmart_pause", 15)
         if state == state_cls.ACTIVE_DISK_RENDER_YIELD:
             self.disk_yield_btn.setText("Resume Render")
         else:
@@ -1393,7 +1862,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             snapshot = self._controller.tick_auto_turbo(
                 viewer_name=self.selected_viewer_name()
             )
-            if snapshot is not None:
+            if snapshot is not None and snapshot != self._snapshot:
                 self.apply_snapshot(snapshot)
         except _session_error_types() as exc:
             self._set_feedback(str(exc), tone="warn")
@@ -1450,6 +1919,68 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         try:
             snap = self._controller.unlock_and_orbit_copy(
                 viewer_name=self.selected_viewer_name()
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
+    def _on_hero_rt_clicked(self) -> None:
+        try:
+            snap = self._controller.toggle(
+                viewer_name=self.selected_viewer_name(),
+                default_preset="interactive_lookdev",
+                delegate_preference=self.selected_engine(),
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+            if self._snapshot is not None:
+                self.apply_snapshot(self._snapshot)
+
+    def _on_engine_changed(self, _index: int) -> None:
+        state_cls = _session_state_cls()
+        cur_state = str(getattr(self._snapshot, "state", "") or "")
+        active_preset = str(getattr(self._snapshot, "active_preset_id", "") or "").strip()
+        is_active = cur_state in (
+            state_cls.ACTIVE_IDLE,
+            state_cls.ACTIVE_TURBO_INTERACT,
+            state_cls.ACTIVE_PAUSED,
+            state_cls.ACTIVE_DISK_RENDER_YIELD,
+        )
+        if is_active and active_preset != "vulkan_layout":
+            try:
+                snap = self._controller.activate_preset(
+                    active_preset or "interactive_lookdev",
+                    viewer_name=self.selected_viewer_name(),
+                    delegate_preference=self.selected_engine(),
+                    allow_restart=True,
+                )
+                self.apply_snapshot(snap)
+                return
+            except _session_error_types() as exc:
+                self._set_feedback(str(exc), tone="warn")
+                return
+        if self._snapshot is not None:
+            self.apply_snapshot(self._snapshot)
+        else:
+            self.hero_rt_btn.setText(
+                f"Enable RT · {self.selected_engine()}"
+            )
+
+    def _on_show_materials_clicked(self) -> None:
+        try:
+            snap = self._controller.ensure_materials_visible(
+                viewer_name=self.selected_viewer_name(),
+                delegate_preference=self.selected_engine(),
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
+    def _on_reset_tweaks_clicked(self) -> None:
+        try:
+            snap = self._controller.reset_tweaks(
+                viewer_name=self.selected_viewer_name(),
             )
             self.apply_snapshot(snap)
         except _session_error_types() as exc:
@@ -1656,6 +2187,153 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         except _session_error_types() as exc:
             self._set_feedback(str(exc), tone="warn")
 
+    def _on_warm_optix_clicked(self) -> None:
+        try:
+            res = self._controller.launch_xpu_kernel_precompile(
+                viewer_name=self.selected_viewer_name()
+            )
+            msg = str(res.get("message") or "OptiX pre-compile finished.") if isinstance(res, dict) else "OptiX pre-compile finished."
+            self._set_feedback(msg, tone="info")
+            self.refresh_state()
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
+    def _on_render_pass_changed(self, _index: int) -> None:
+        pass_path = str(self.render_pass_combo.currentData() or "")
+        try:
+            snap = self._controller.set_render_pass(
+                pass_path,
+                viewer_name=self.selected_viewer_name(),
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
+    def _on_lighting_mode_changed(self, _index: int) -> None:
+        mode = str(self.lighting_mode_combo.currentData() or "scene")
+        try:
+            snap = self._controller.set_lighting_mode(
+                mode,
+                viewer_name=self.selected_viewer_name(),
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
+    def _on_purpose_btn_clicked(self, checked: bool) -> None:
+        mode = "proxy" if checked else "render"
+        try:
+            snap = self._controller.set_purpose_mode(
+                mode,
+                viewer_name=self.selected_viewer_name(),
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+            if self._snapshot is not None:
+                self.apply_snapshot(self._snapshot)
+
+    def _on_ray_clamp_clicked(self, checked: bool) -> None:
+        try:
+            snap = self._controller.set_ray_budget_clamp(
+                bool(checked),
+                viewer_name=self.selected_viewer_name(),
+            )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+            if self._snapshot is not None:
+                self.apply_snapshot(self._snapshot)
+
+    def _on_payload_btn_clicked(self, checked: bool) -> None:
+        try:
+            if checked:
+                snap = self._controller.isolate_selected_payloads(
+                    viewer_name=self.selected_viewer_name()
+                )
+            else:
+                snap = self._controller.restore_all_payloads(
+                    viewer_name=self.selected_viewer_name()
+                )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+            if self._snapshot is not None:
+                self.apply_snapshot(self._snapshot)
+
+    def _on_bbox_btn_clicked(self, checked: bool) -> None:
+        try:
+            if checked:
+                snap = self._controller.set_selected_draw_mode(
+                    "bounds",
+                    viewer_name=self.selected_viewer_name(),
+                )
+            else:
+                snap = self._controller.clear_draw_modes(
+                    viewer_name=self.selected_viewer_name(),
+                )
+            self.apply_snapshot(snap)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+            if self._snapshot is not None:
+                self.apply_snapshot(self._snapshot)
+
+    def _on_gallery_clicked(self) -> None:
+        try:
+            res = self._controller.open_render_gallery()
+            msg = str(res.get("message") or "") if isinstance(res, dict) else ""
+            if msg:
+                self._set_feedback(msg, tone="info")
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
+    def _on_ab_compare_clicked(self) -> None:
+        self.open_snapshot_comparator()
+
+    def open_snapshot_comparator(self) -> _SnapshotCompareDialog | None:
+        history_fn = getattr(self._controller, "snapshot_history", None)
+        entries = list(history_fn() or ()) if callable(history_fn) else []
+        if not entries:
+            self._set_feedback("Capture at least one Quick Snapshot first to compare.", tone="warn")
+            return None
+        dlg = getattr(self, "_compare_dialog", None)
+        if dlg is None:
+            dlg = _SnapshotCompareDialog(entries=entries, parent=self)
+            self._compare_dialog = dlg
+        else:
+            dlg.set_entries(entries)
+        dlg.show()
+        dlg.raise_()
+        return dlg
+
+    def _on_advisory_selection_changed(
+        self,
+        current: QtWidgets.QListWidgetItem | None,
+        _previous: QtWidgets.QListWidgetItem | None,
+    ) -> None:
+        adv = current.data(QtCore.Qt.ItemDataRole.UserRole) if current is not None else None
+        qfix_id = str(getattr(adv, "quick_fix_id", "") or "").strip() if adv is not None else ""
+        qfix_lbl = str(getattr(adv, "quick_fix_label", "") or "").strip() if adv is not None else ""
+        self.apply_quick_fix_btn.setEnabled(bool(qfix_id))
+        self.apply_quick_fix_btn.setText(qfix_lbl or "Apply Quick-Fix")
+
+    def _on_apply_quick_fix_clicked(self) -> None:
+        item = self.advisories_list.currentItem()
+        adv = item.data(QtCore.Qt.ItemDataRole.UserRole) if item is not None else None
+        qfix_id = str(getattr(adv, "quick_fix_id", "") or "").strip() if adv is not None else ""
+        if not qfix_id:
+            self._set_feedback("Select an advisory with a Quick-Fix action first.", tone="warn")
+            return
+        try:
+            snap = self._controller.apply_advisory_quick_fix(
+                qfix_id,
+                viewer_name=self.selected_viewer_name(),
+            )
+            self.apply_snapshot(snap)
+            self.run_scene_scan(force_refresh=True)
+        except _session_error_types() as exc:
+            self._set_feedback(str(exc), tone="warn")
+
     # ------------------------------------------------------------------
     # Tier 1: Preview Diff (Dry-Run) & H22 Scene Advisor
     # ------------------------------------------------------------------
@@ -1767,14 +2445,20 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             return None
 
     def _on_scan_advisories_clicked(self) -> None:
-        self.run_scene_scan()
+        self.run_scene_scan(force_refresh=True)
 
-    def run_scene_scan(self) -> tuple[Any, list[Any]] | None:
+    def run_scene_scan(self, *, force_refresh: bool = False) -> tuple[Any, list[Any]] | None:
         """Run read-only H22 stage bottleneck analysis and populate the advisories list."""
         try:
-            telemetry, advisories = self._controller.scan_advisories(
-                viewer_name=self.selected_viewer_name()
-            )
+            try:
+                telemetry, advisories = self._controller.scan_advisories(
+                    viewer_name=self.selected_viewer_name(),
+                    force_refresh=force_refresh,
+                )
+            except TypeError:
+                telemetry, advisories = self._controller.scan_advisories(
+                    viewer_name=self.selected_viewer_name()
+                )
         except _session_error_types() as exc:
             self.telemetry_summary_label.setText(f"Scene scan unavailable: {exc}")
             self._set_feedback(str(exc), tone="warn")
@@ -1797,6 +2481,8 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         )
 
         self.advisories_list.clear()
+        self.apply_quick_fix_btn.setEnabled(False)
+        self.apply_quick_fix_btn.setText("Apply Quick-Fix")
         if not advisories:
             item = QtWidgets.QListWidgetItem(
                 "[OK] No Karma/Solaris bottlenecks detected on the active stage."
@@ -1813,6 +2499,7 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
             recommendation = str(getattr(adv, "recommendation", ""))
             triggers_restart = bool(getattr(adv, "triggers_restart", False))
             target_paths = list(getattr(adv, "target_paths", ()) or ())
+            qfix_lbl = str(getattr(adv, "quick_fix_label", "") or "").strip()
             risk_tag = "Restarts Karma" if triggers_restart else "Zero-Restart"
 
             lines = [f"[{sev}] {title} ({risk_tag})"]
@@ -1820,12 +2507,15 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
                 lines.append(f"  Cause: {mechanism}")
             if recommendation:
                 lines.append(f"  Action: {recommendation}")
+            if qfix_lbl:
+                lines.append(f"  Quick-Fix: {qfix_lbl}")
             if target_paths:
                 sample = ", ".join(target_paths[:3])
                 extra = f" (+{len(target_paths) - 3} more)" if len(target_paths) > 3 else ""
                 lines.append(f"  Targets: {sample}{extra}")
 
             item = QtWidgets.QListWidgetItem("\n".join(lines))
+            item.setData(QtCore.Qt.ItemDataRole.UserRole, adv)
             if triggers_restart or sev in ("WARNING", "WARN", "ERROR", "CRITICAL"):
                 item.setForeground(QtGui.QColor("#fde68a"))
             else:
@@ -1966,6 +2656,133 @@ class KarmaRTPanelWidget(QtWidgets.QWidget):
         return stats
 
 
+class _SnapshotCompareDialog(QtWidgets.QDialog):
+    """Lightweight non-modal side-by-side & A/B snapshot comparator."""
+
+    def __init__(
+        self,
+        entries: list[dict[str, Any]] | None = None,
+        parent: QtWidgets.QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Karma RT · Snapshot A/B Compare")
+        self.resize(760, 460)
+        self.setStyleSheet(_PANEL_STYLESHEET)
+        self._entries: list[dict[str, Any]] = []
+
+        root = QtWidgets.QVBoxLayout(self)
+        root.setContentsMargins(10, 10, 10, 10)
+        root.setSpacing(8)
+
+        ctrl_row = QtWidgets.QHBoxLayout()
+        ctrl_row.setSpacing(8)
+        ctrl_row.addWidget(QtWidgets.QLabel("A:", self), 0)
+        self.combo_a = QtWidgets.QComboBox(self)
+        _configure_compact_combo(self.combo_a, min_chars=12)
+        self.combo_a.currentIndexChanged.connect(self._render_selected)
+        ctrl_row.addWidget(self.combo_a, 1)
+
+        self.flip_btn = QtWidgets.QPushButton("Flip A ↔ B", self)
+        self.flip_btn.clicked.connect(self._flip_ab)
+        ctrl_row.addWidget(self.flip_btn, 0)
+
+        ctrl_row.addWidget(QtWidgets.QLabel("B:", self), 0)
+        self.combo_b = QtWidgets.QComboBox(self)
+        _configure_compact_combo(self.combo_b, min_chars=12)
+        self.combo_b.currentIndexChanged.connect(self._render_selected)
+        ctrl_row.addWidget(self.combo_b, 1)
+        root.addLayout(ctrl_row)
+
+        img_row = QtWidgets.QHBoxLayout()
+        img_row.setSpacing(8)
+
+        col_a = QtWidgets.QVBoxLayout()
+        self.img_label_a = QtWidgets.QLabel("No image A", self)
+        self.img_label_a.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.img_label_a.setMinimumSize(320, 220)
+        self.meta_a = QtWidgets.QLabel("", self)
+        self.meta_a.setObjectName("subtleLabel")
+        self.meta_a.setWordWrap(True)
+        col_a.addWidget(self.img_label_a, 1)
+        col_a.addWidget(self.meta_a, 0)
+        img_row.addLayout(col_a, 1)
+
+        col_b = QtWidgets.QVBoxLayout()
+        self.img_label_b = QtWidgets.QLabel("No image B", self)
+        self.img_label_b.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.img_label_b.setMinimumSize(320, 220)
+        self.meta_b = QtWidgets.QLabel("", self)
+        self.meta_b.setObjectName("subtleLabel")
+        self.meta_b.setWordWrap(True)
+        col_b.addWidget(self.img_label_b, 1)
+        col_b.addWidget(self.meta_b, 0)
+        img_row.addLayout(col_b, 1)
+
+        root.addLayout(img_row, 1)
+        self.set_entries(entries or [])
+
+    def set_entries(self, entries: list[dict[str, Any]]) -> None:
+        self._entries = list(entries)
+        for combo in (self.combo_a, self.combo_b):
+            blocker = QtCore.QSignalBlocker(combo)
+            try:
+                combo.clear()
+                for idx, entry in enumerate(self._entries):
+                    preset = str(entry.get("preset_id") or "off")
+                    light = str(entry.get("lighting_mode") or "scene")
+                    scale = int(round(float(entry.get("resolution_scale", 1.0) or 1.0) * 100))
+                    combo.addItem(f"#{idx + 1} · {preset} ({light}, {scale}%)", idx)
+            finally:
+                del blocker
+        if len(self._entries) >= 2:
+            self.combo_a.setCurrentIndex(len(self._entries) - 2)
+            self.combo_b.setCurrentIndex(len(self._entries) - 1)
+        elif len(self._entries) == 1:
+            self.combo_a.setCurrentIndex(0)
+            self.combo_b.setCurrentIndex(0)
+        self._render_selected()
+
+    def _flip_ab(self) -> None:
+        idx_a = self.combo_a.currentIndex()
+        idx_b = self.combo_b.currentIndex()
+        self.combo_a.setCurrentIndex(idx_b)
+        self.combo_b.setCurrentIndex(idx_a)
+
+    def _render_one(self, idx: Any, img_lbl: QtWidgets.QLabel, meta_lbl: QtWidgets.QLabel) -> None:
+        if not isinstance(idx, int) or idx < 0 or idx >= len(self._entries):
+            img_lbl.setPixmap(QtGui.QPixmap())
+            img_lbl.setText("No snapshot selected")
+            meta_lbl.setText("")
+            return
+        entry = self._entries[idx]
+        path = str(entry.get("path") or "")
+        pixmap = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+        if not pixmap.isNull():
+            target_sz = img_lbl.size()
+            w = max(280, target_sz.width())
+            h = max(200, target_sz.height())
+            img_lbl.setPixmap(
+                pixmap.scaled(
+                    w,
+                    h,
+                    QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                    QtCore.Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            img_lbl.setText("")
+        else:
+            img_lbl.setPixmap(QtGui.QPixmap())
+            img_lbl.setText(f"Missing image:\n{path}")
+        meta_lbl.setText(
+            f"preset={entry.get('preset_id') or 'off'} · delegate={entry.get('delegate') or '—'} · "
+            f"light={entry.get('lighting_mode') or 'scene'} · {entry.get('timestamp_utc', '')}"
+        )
+
+    def _render_selected(self) -> None:
+        self._render_one(self.combo_a.currentData(), self.img_label_a, self.meta_a)
+        self._render_one(self.combo_b.currentData(), self.img_label_b, self.meta_b)
+
+
 def create_panel(
     controller: Any = None,
     parent: QtWidgets.QWidget | None = None,
@@ -1976,5 +2793,6 @@ def create_panel(
 
 __all__ = [
     "KarmaRTPanelWidget",
+    "_SnapshotCompareDialog",
     "create_panel",
 ]

@@ -2,21 +2,30 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 import hou
 
+from karma_rt import __version__
 from karma_rt.catalog import load_h22_catalog, resolve_delegate_label
 from karma_rt.hardware import probe_hardware
 from karma_rt.preflight import run_preflight
 from karma_rt.presets import (
     AUTO_TURBO_OVERRIDES,
     FOCUS_CROP_REGIONS,
+    LIGHTING_DIAGNOSTIC_MODES,
+    PURPOSE_MODES,
+    RAY_BUDGET_CLAMP_OVERRIDES,
     build_denoise_imagefilter_json,
     build_focus_crop_override,
+    build_lighting_mode_override,
     build_pixel_oracle_json,
+    build_purpose_mode_override,
     build_resolution_scale_override,
     get_presets,
+    resolve_ocio_display_view,
     strip_builtin_denoiser_if_usd_image_filters,
     validate_overrides_zero_restart,
     validate_preset_zero_restart,
@@ -151,6 +160,51 @@ class TestM0PreflightAndCatalog(unittest.TestCase):
         d = report.to_dict()
         self.assertEqual(d["status"], report.status)
         self.assertIn("checks", d)
+
+    def test_v3_presets_ocio_ray_clamp_and_installer_flags(self) -> None:
+        self.assertEqual(__version__, "3.1.0")
+        cat = load_h22_catalog(hou_module=hou)
+
+        # New v3.0 zero-restart catalog attributes
+        for attr in (
+            "includedPurposes",
+            "karma:global:guiding_enable",
+            "karma:global:screendoorlimit",
+            "karma:global:mtlx_imageblur",
+            "karma:global:disable_lighting",
+            "karma:global:pixelfilter",
+            "karma:global:image_blur",
+        ):
+            self.assertIn(attr, cat.known_attrs)
+            self.assertFalse(cat.is_restart_attribute(attr), f"{attr} should be zero-restart")
+
+        # Lighting Diagnostic & Purpose modes must be strictly zero-restart
+        for mode_key in LIGHTING_DIAGNOSTIC_MODES:
+            ov = build_lighting_mode_override(mode_key)
+            self.assertEqual(validate_overrides_zero_restart(ov, cat, allow_restart=False), [])
+        for purpose_key in PURPOSE_MODES:
+            ov = build_purpose_mode_override(purpose_key)
+            self.assertEqual(validate_overrides_zero_restart(ov, cat, allow_restart=False), [])
+
+        # Ray-Budget Clamp must trigger restart validation unless opted-in
+        with self.assertRaises(ValueError):
+            validate_overrides_zero_restart(RAY_BUDGET_CLAMP_OVERRIDES, cat, allow_restart=False)
+        violations = validate_overrides_zero_restart(RAY_BUDGET_CLAMP_OVERRIDES, cat, allow_restart=True)
+        self.assertIn("karma:global:overrideobject", violations)
+        self.assertIn("karma:object:diffuselimit", violations)
+
+        # Live Houdini OCIO display/view resolution
+        disp, view = resolve_ocio_display_view(hou)
+        self.assertTrue(bool(disp))
+        oracle = json.loads(build_pixel_oracle_json(hou_module=hou))
+        self.assertEqual(oracle[1]["ociodisplay"], disp)
+
+        # Installer --max-tex-res flag
+        from tools.install_package import build_package_manifest
+
+        manifest = build_package_manifest(xpu_turbo_env=True, max_tex_res=2048)
+        flat_env = {k: v for entry in manifest["env"] if isinstance(entry, dict) for k, v in entry.items()}
+        self.assertEqual(flat_env.get("KARMA_XPU_MAX_SHADER_TEXTURE_RES"), "2048")
 
 
 if __name__ == "__main__":

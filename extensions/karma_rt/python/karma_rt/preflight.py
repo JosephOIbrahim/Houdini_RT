@@ -24,6 +24,9 @@ DIAGNOSTIC_ENV_VARS: tuple[str, ...] = (
     "KARMA_XPU_DISABLE_EMBREE_DEVICE",
     "KARMA_XPU_OPTIX_SPARSE_TEXTURES",
     "KARMA_XPU_NUM_PER_DEVICE_BLENDING_THREADS",
+    "KARMA_XPU_MAX_SHADER_TEXTURE_RES",
+    "KARMA_XPU_MAX_LIGHTING_TEXTURE_RES",
+    "HOUDINI_TEXTURE_DISK_CACHE",
     "OCIO",
 )
 
@@ -409,8 +412,8 @@ def run_preflight(
         else:
             msg = (
                 f"Houdini {major_minor} OptiX pre-compiled kernel cache is cold/missing at "
-                f"{hw.optix_cache_dir or 'OptixCache'}; run Karma -> Pre-compile Shaders or "
-                "'husk --precompile-shaders' to eliminate first-frame stalls."
+                f"{hw.optix_cache_dir or 'OptixCache'}; use Render -> Pre-compile Karma XPU Render Kernels "
+                "(karma_precompile_xpu / Warm OptiX button) to eliminate first-frame stalls."
             )
             checks.append(PreflightCheck("optix_kernel_cache", "INFO", msg))
     else:

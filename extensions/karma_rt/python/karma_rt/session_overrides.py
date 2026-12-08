@@ -59,13 +59,26 @@ _KNOWN_SDF_TYPE_NAMES: dict[str, str] = {
     "karma:global:light_sampling_mode": "token",
     "karma:global:light_sampling_quality": "float",
     "karma:global:override_lighting": "token",
+    "karma:global:disable_lighting": "bool",
     "karma:global:head_ao_samples": "int",
     "karma:global:head_ao_distance": "float",
     "disableDepthOfField": "bool",
+    "includedPurposes": "token[]",
+    "karma:global:guiding_enable": "bool",
+    "karma:global:screendoorlimit": "int",
+    "karma:global:mtlx_imageblur": "float",
+    "karma:global:pixelfilter": "string",
+    "karma:global:image_blur": "bool",
     # Common restart-guarded or supplementary RenderSettings attributes.
     "karma:global:engine": "token",
-    "karma:global:overrideobject": "token",
+    "karma:global:overrideobject": "string",
     "karma:global:dicingqualityscale": "float",
+    "karma:object:diffuselimit": "float",
+    "karma:object:reflectlimit": "float",
+    "karma:object:refractlimit": "float",
+    "karma:object:volumelimit": "float",
+    "karma:object:ssslimit": "float",
+    "karma:object:volumesteprate": "float",
     "karma:global:diffuselimit": "int",
     "karma:global:reflectlimit": "int",
     "karma:global:refractlimit": "int",
@@ -526,12 +539,18 @@ def _catalog_sdf_type(catalog: Any, attr_name: str) -> str | None:
     return None
 
 
+SUPPORTED_DRAW_MODES: tuple[str, ...] = ("default", "bounds", "cards", "origin")
+
+
 class SessionOverrideEngine:
     """Manages non-destructive Karma RT overrides in ``LOP:Custom``."""
 
     def __init__(self, hou_module: Any = None) -> None:
         self._hou_module = hou_module
         self._solo_cache: dict[str, dict[str, list[str]]] = {}
+        self._draw_mode_paths: dict[str, set[str]] = {}
+        self._saved_load_masks: dict[str, str] = {}
+        self._isolated_payload_paths: dict[str, list[str]] = {}
 
     def _hou(self) -> Any:
         return _import_hou(self._hou_module)
@@ -768,6 +787,19 @@ class SessionOverrideEngine:
 
         return values
 
+    def _get_readonly_custom_layer(
+        self,
+        lopnet_node: Any,
+    ) -> tuple[Any, bool]:
+        """Return ``(layer_or_none, used_zero_notify_api)`` without notifying the viewer."""
+        layer_fn = getattr(lopnet_node, "viewportOverridesLayer", None)
+        if callable(layer_fn):
+            try:
+                return layer_fn(self._custom_layer_enum()), True
+            except Exception:
+                pass
+        return None, False
+
     def _read_owned_attr_names_on_prim(
         self,
         lopnet_node: Any,
@@ -775,6 +807,18 @@ class SessionOverrideEngine:
         prim_path: str,
     ) -> list[str]:
         owned: list[str] = []
+        layer, used_ro = self._get_readonly_custom_layer(lopnet_node)
+        if used_ro:
+            if layer is None:
+                return owned
+            prim_spec = layer.GetPrimAtPath(str(prim_path))
+            if prim_spec is None:
+                return owned
+            for prop_name, prop_spec in list(prim_spec.properties.items()):
+                if _is_owned_spec(prop_spec):
+                    owned.append(str(prop_name))
+            return owned
+
         with lopnet_node.viewportOverrides(
             display_node,
             output_index=0,
@@ -1267,6 +1311,13 @@ class SessionOverrideEngine:
             for child in list(prim_spec.nameChildren.values()):
                 _collect(child, pseudo_root)
 
+        layer, used_ro = self._get_readonly_custom_layer(lopnet_node)
+        if used_ro:
+            if layer is not None and getattr(layer, "pseudoRoot", None) is not None:
+                _collect(layer.pseudoRoot, layer.pseudoRoot)
+            found.sort()
+            return found
+
         with lopnet_node.viewportOverrides(
             display_node,
             output_index=0,
@@ -1447,6 +1498,146 @@ class SessionOverrideEngine:
         self._solo_cache[str(lopnet_node.path())] = {"geometry": geo, "lights": lights}
         return {"geometry": geo, "lights": lights}
 
+    def set_draw_mode(
+        self,
+        lopnet: Any,
+        prim_paths: Iterable[str],
+        draw_mode: str,
+        display_lop: Any = None,
+    ) -> list[str]:
+        """Set non-destructive USD Model ``drawMode`` ('bounds', 'cards', 'origin', 'default')."""
+        mode_norm = str(draw_mode or "default").strip().lower()
+        if mode_norm not in SUPPORTED_DRAW_MODES:
+            raise SessionOverrideError(
+                f"Unsupported drawMode {draw_mode!r}; expected one of {SUPPORTED_DRAW_MODES}."
+            )
+        cleaned = [str(p).strip() for p in prim_paths if str(p).strip()]
+        if not cleaned:
+            raise SessionOverrideError(
+                "No USD prim paths specified for drawMode override."
+            )
+        lopnet_node, display_node = self._resolve_nodes(lopnet, display_lop)
+        rule = self._build_selection_rule(cleaned)
+        if rule is None:
+            raise SessionOverrideError("Could not build selection rule for drawMode.")
+        with lopnet_node.viewportOverrides(display_node) as ov:
+            set_fn = getattr(ov, "setDrawMode", None)
+            if not callable(set_fn):
+                raise SessionOverrideError("LopViewportOverrides.setDrawMode() is not available.")
+            set_fn(rule, mode_norm)
+
+        key = str(lopnet_node.path())
+        tracked = self._draw_mode_paths.setdefault(key, set())
+        if mode_norm == "default":
+            tracked.difference_update(cleaned)
+            if not tracked:
+                self._draw_mode_paths.pop(key, None)
+        else:
+            tracked.update(cleaned)
+        return cleaned
+
+    def get_draw_mode_proxy_paths(self, lopnet: Any) -> list[str]:
+        """Return tracked prim paths currently overridden with a proxy drawMode."""
+        hou = self._hou()
+        lopnet_node = hou.node(lopnet) if isinstance(lopnet, str) else lopnet
+        if lopnet_node is None:
+            return []
+        key = str(lopnet_node.path())
+        return sorted(self._draw_mode_paths.get(key, set()))
+
+    def clear_draw_modes(
+        self,
+        lopnet: Any,
+        display_lop: Any = None,
+    ) -> int:
+        """Reset all tracked KarmaRT viewport drawMode overrides back to ``default``."""
+        lopnet_node, display_node = self._resolve_nodes(lopnet, display_lop)
+        key = str(lopnet_node.path())
+        tracked = sorted(self._draw_mode_paths.pop(key, set()))
+        if not tracked:
+            return 0
+        rule = self._build_selection_rule(tracked)
+        if rule is None:
+            return 0
+        with lopnet_node.viewportOverrides(display_node) as ov:
+            set_fn = getattr(ov, "setDrawMode", None)
+            if callable(set_fn):
+                set_fn(rule, "default")
+        return len(tracked)
+
+    def isolate_payload_paths(
+        self,
+        lopnet: Any,
+        prim_paths: Iterable[str],
+    ) -> list[str]:
+        """Non-destructively restrict viewport USD payloads via ``hou.LopViewportLoadMasks``."""
+        hou = self._hou()
+        lopnet_node = hou.node(lopnet) if isinstance(lopnet, str) else lopnet
+        if lopnet_node is None or not hasattr(lopnet_node, "viewportLoadMasks"):
+            raise SessionOverrideError(
+                f"LOP network {lopnet!r} does not support viewportLoadMasks()."
+            )
+        masks_cls = getattr(hou, "LopViewportLoadMasks", None)
+        if masks_cls is None:
+            raise SessionOverrideError("hou.LopViewportLoadMasks is unavailable in this Houdini build.")
+
+        cleaned = list(dict.fromkeys(str(p).strip() for p in prim_paths if str(p).strip()))
+        if not cleaned:
+            raise SessionOverrideError(
+                "No USD prim paths selected. Select one or more payload prims to isolate."
+            )
+
+        key = str(lopnet_node.path())
+        cur_masks = lopnet_node.viewportLoadMasks()
+        if key not in self._saved_load_masks:
+            dumps_fn = getattr(cur_masks, "dumps", None)
+            if callable(dumps_fn):
+                self._saved_load_masks[key] = str(dumps_fn())
+            else:
+                self._saved_load_masks[key] = ""
+
+        saved_str = self._saved_load_masks.get(key, "")
+        new_masks = masks_cls()
+        if saved_str and callable(getattr(new_masks, "loads", None)):
+            try:
+                new_masks.loads(saved_str)
+            except Exception:
+                pass
+        if callable(getattr(new_masks, "setLoadPaths", None)):
+            new_masks.setLoadPaths(cleaned)
+        lopnet_node.setViewportLoadMasks(new_masks)
+        self._isolated_payload_paths[key] = cleaned
+        return cleaned
+
+    def restore_payload_masks(self, lopnet: Any) -> bool:
+        """Restore the pre-isolation ``LopViewportLoadMasks`` for ``lopnet``."""
+        hou = self._hou()
+        lopnet_node = hou.node(lopnet) if isinstance(lopnet, str) else lopnet
+        if lopnet_node is None or not hasattr(lopnet_node, "setViewportLoadMasks"):
+            return False
+        key = str(lopnet_node.path())
+        saved_str = self._saved_load_masks.pop(key, None)
+        self._isolated_payload_paths.pop(key, None)
+        if saved_str is None:
+            return False
+        masks_cls = getattr(hou, "LopViewportLoadMasks", None)
+        if masks_cls is None:
+            return False
+        restored = masks_cls()
+        if saved_str and callable(getattr(restored, "loads", None)):
+            restored.loads(saved_str)
+        elif callable(getattr(restored, "setLoadAll", None)):
+            restored.setLoadAll(True)
+        lopnet_node.setViewportLoadMasks(restored)
+        return True
+
+    def is_payload_isolated(self, lopnet: Any) -> bool:
+        hou = self._hou()
+        lopnet_node = hou.node(lopnet) if isinstance(lopnet, str) else lopnet
+        if lopnet_node is None:
+            return False
+        return str(lopnet_node.path()) in self._saved_load_masks
+
 
 class HipLifecycleGuard:
     """Strips KarmaRT ``LOP:Custom`` specs before save/teardown and sweeps orphans on load."""
@@ -1547,6 +1738,11 @@ class HipLifecycleGuard:
                     display_lop=display_node,
                     session_id=payload.get("session_id"),
                 )
+                self._engine.clear_draw_modes(lopnet_node, display_lop=display_node)
+                isolated = list(self._engine._isolated_payload_paths.get(lopnet_path, ()))
+                if isolated:
+                    payload["_suspended_payload_paths"] = isolated
+                    self._engine.restore_payload_masks(lopnet_node)
             except Exception as exc:
                 logger.warning(
                     "KarmaRT BeforeSave strip failed on %s: %s", lopnet_path, exc
@@ -1561,6 +1757,11 @@ class HipLifecycleGuard:
             if lopnet_path not in self._active:
                 continue
             try:
+                saved_payloads = payload.pop("_suspended_payload_paths", None)
+                if saved_payloads:
+                    lopnet_node = hou.node(lopnet_path)
+                    if lopnet_node is not None:
+                        self._engine.isolate_payload_paths(lopnet_node, saved_payloads)
                 reapply_fn = payload.get("reapply")
                 if callable(reapply_fn):
                     reapply_fn()
@@ -1617,6 +1818,8 @@ class HipLifecycleGuard:
                         display_lop=display_node,
                         session_id=payload.get("session_id"),
                     )
+                    self._engine.clear_draw_modes(lopnet_node, display_lop=display_node)
+                    self._engine.restore_payload_masks(lopnet_node)
             except Exception as exc:
                 logger.debug(
                     "KarmaRT teardown strip skipped on %s: %s", lopnet_path, exc
@@ -1673,6 +1876,7 @@ __all__ = [
     "OverrideReceipt",
     "PROVENANCE_KEY",
     "ResolvedSettingsBinding",
+    "SUPPORTED_DRAW_MODES",
     "SessionOverrideEngine",
     "SessionOverrideError",
 ]

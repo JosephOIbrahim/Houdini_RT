@@ -9,49 +9,49 @@
     "0": {
       "label": "Toggle Karma RT",
       "type": "script_action",
-      "icon": "ROP_karma",
+      "icon": "karmart_rt_power",
       "script": "from karma_rt.ui.shelf_actions import toggle_karma_rt\ntoggle_karma_rt()"
     },
     "1": {
       "label": "Auto-Turbo",
       "type": "script_action",
-      "icon": "BUTTONS_play",
+      "icon": "karmart_turbo",
       "script": "from karma_rt.ui.shelf_actions import toggle_auto_turbo\ntoggle_auto_turbo()"
     },
     "2": {
       "label": "Live Draft",
       "type": "script_action",
-      "icon": "LOP_karmarendersettings",
+      "icon": "karmart_draft_bolt",
       "script": "from karma_rt.ui.shelf_actions import apply_live_draft\napply_live_draft()"
     },
     "3": {
       "label": "Quick Snapshot",
       "type": "script_action",
-      "icon": "BUTTONS_capture",
+      "icon": "karmart_snapshot",
       "script": "from karma_rt.ui.shelf_actions import quick_snapshot\nquick_snapshot()"
     },
     "4": {
       "label": "Interactive Lookdev",
       "type": "script_action",
-      "icon": "ROP_karma",
+      "icon": "karmart_lookdev_mat",
       "script": "from karma_rt.ui.shelf_actions import apply_interactive_lookdev\napply_interactive_lookdev()"
     },
     "5": {
       "label": "Restore Production",
       "type": "script_action",
-      "icon": "BUTTONS_reload",
+      "icon": "karmart_restore",
       "script": "from karma_rt.ui.shelf_actions import restore_production\nrestore_production()"
     },
     "6": {
       "label": "Final Parity",
       "type": "script_action",
-      "icon": "LOP_renderpass",
+      "icon": "karmart_final_target",
       "script": "from karma_rt.ui.shelf_actions import apply_final_parity\napply_final_parity()"
     },
     "7": {
       "label": "Clean Overlays",
       "type": "script_action",
-      "icon": "VIEW_display_guides",
+      "icon": "karmart_overlays",
       "script": "from karma_rt.ui.shelf_actions import toggle_clean_overlays\ntoggle_clean_overlays()"
     }
   }

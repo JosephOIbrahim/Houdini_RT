@@ -13,7 +13,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "top",
         "name": "karma_rt_toggle",
         "label": "Toggle Karma RT",
-        "icon": "ROP_karma",
+        "icon": "karmart_rt_power",
         "script": "from karma_rt.ui.shelf_actions import toggle_karma_rt\ntoggle_karma_rt()",
     },
     {
@@ -22,7 +22,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "top_right",
         "name": "karma_rt_autoturbo",
         "label": "Auto-Turbo",
-        "icon": "BUTTONS_play",
+        "icon": "karmart_turbo",
         "script": "from karma_rt.ui.shelf_actions import toggle_auto_turbo\ntoggle_auto_turbo()",
     },
     {
@@ -31,7 +31,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "right",
         "name": "karma_rt_draft",
         "label": "Live Draft",
-        "icon": "LOP_karmarendersettings",
+        "icon": "karmart_draft_bolt",
         "script": "from karma_rt.ui.shelf_actions import apply_live_draft\napply_live_draft()",
     },
     {
@@ -40,7 +40,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "bottom_right",
         "name": "karma_rt_snapshot",
         "label": "Quick Snapshot",
-        "icon": "BUTTONS_capture",
+        "icon": "karmart_snapshot",
         "script": "from karma_rt.ui.shelf_actions import quick_snapshot\nquick_snapshot()",
     },
     {
@@ -49,7 +49,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "bottom",
         "name": "karma_rt_lookdev",
         "label": "Interactive Lookdev",
-        "icon": "ROP_karma",
+        "icon": "karmart_lookdev_mat",
         "script": "from karma_rt.ui.shelf_actions import apply_interactive_lookdev\napply_interactive_lookdev()",
     },
     {
@@ -58,7 +58,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "bottom_left",
         "name": "karma_rt_restore",
         "label": "Restore Production",
-        "icon": "BUTTONS_reload",
+        "icon": "karmart_restore",
         "script": "from karma_rt.ui.shelf_actions import restore_production\nrestore_production()",
     },
     {
@@ -67,7 +67,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "left",
         "name": "karma_rt_final",
         "label": "Final Parity",
-        "icon": "LOP_renderpass",
+        "icon": "karmart_final_target",
         "script": "from karma_rt.ui.shelf_actions import apply_final_parity\napply_final_parity()",
     },
     {
@@ -76,7 +76,7 @@ RADIAL_ITEMS: tuple[dict[str, str], ...] = (
         "slot": "top_left",
         "name": "karma_rt_overlays",
         "label": "Clean Overlays",
-        "icon": "VIEW_display_guides",
+        "icon": "karmart_overlays",
         "script": "from karma_rt.ui.shelf_actions import toggle_clean_overlays\ntoggle_clean_overlays()",
     },
 )

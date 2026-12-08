@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-__version__ = "2.0.0"
+__version__ = "3.1.0"
 
 _LAZY_SUBMODULES: tuple[str, ...] = (
     "catalog",
@@ -16,6 +16,7 @@ _LAZY_SUBMODULES: tuple[str, ...] = (
 
 _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "H22Catalog": ("catalog", "H22Catalog"),
+    "HOUDINI_RT_ALIASES": ("catalog", "HOUDINI_RT_ALIASES"),
     "KARMA_ALL_ALIASES": ("catalog", "KARMA_ALL_ALIASES"),
     "KARMA_CPU_ALIASES": ("catalog", "KARMA_CPU_ALIASES"),
     "KARMA_XPU_ALIASES": ("catalog", "KARMA_XPU_ALIASES"),
@@ -31,13 +32,19 @@ _LAZY_EXPORTS: dict[str, tuple[str, str]] = {
     "run_preflight": ("preflight", "run_preflight"),
     "AUTO_TURBO_OVERRIDES": ("presets", "AUTO_TURBO_OVERRIDES"),
     "FOCUS_CROP_REGIONS": ("presets", "FOCUS_CROP_REGIONS"),
+    "LIGHTING_DIAGNOSTIC_MODES": ("presets", "LIGHTING_DIAGNOSTIC_MODES"),
+    "PURPOSE_MODES": ("presets", "PURPOSE_MODES"),
+    "RAY_BUDGET_CLAMP_OVERRIDES": ("presets", "RAY_BUDGET_CLAMP_OVERRIDES"),
     "SUPPORTED_RESOLUTION_SCALES": ("presets", "SUPPORTED_RESOLUTION_SCALES"),
     "PresetSpec": ("presets", "PresetSpec"),
     "build_denoise_imagefilter_json": ("presets", "build_denoise_imagefilter_json"),
     "build_focus_crop_override": ("presets", "build_focus_crop_override"),
+    "build_lighting_mode_override": ("presets", "build_lighting_mode_override"),
     "build_pixel_oracle_json": ("presets", "build_pixel_oracle_json"),
+    "build_purpose_mode_override": ("presets", "build_purpose_mode_override"),
     "build_resolution_scale_override": ("presets", "build_resolution_scale_override"),
     "get_presets": ("presets", "get_presets"),
+    "resolve_ocio_display_view": ("presets", "resolve_ocio_display_view"),
     "strip_builtin_denoiser_if_usd_image_filters": ("presets", "strip_builtin_denoiser_if_usd_image_filters"),
     "validate_overrides_zero_restart": ("presets", "validate_overrides_zero_restart"),
     "validate_preset_zero_restart": ("presets", "validate_preset_zero_restart"),

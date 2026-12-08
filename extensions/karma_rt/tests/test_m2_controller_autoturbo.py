@@ -1,6 +1,7 @@
 """M2 Verification: 13-State KarmaSessionController FSM, Auto-Turbo Lookahead & Fault Injection."""
 from __future__ import annotations
 
+import os
 import unittest
 
 import hou
@@ -89,10 +90,14 @@ class _FakeSolarisSceneViewer:
         self._show_render_stats = False
         self._use_overrides: dict[str | None, bool] = {}
         self._show_procedurals: dict[str | None, bool] = {}
+        self._show_materials: dict[str | None, bool] = {}
         self._show_render_purpose: dict[str | None, bool] = {}
+        self._show_proxy_purpose: dict[str | None, bool] = {}
         self._stage_serial = 1
         self._stage_locked = False
         self._sg_selection: list[str] = []
+        self._render_passes: list[str] = []
+        self._current_render_pass: str = ""
         self._callbacks = []
         self._vp = _FakeGeometryViewport()
 
@@ -170,8 +175,29 @@ class _FakeSolarisSceneViewer:
     def showRenderPurpose(self, v: bool, renderer: str | None = None) -> None:
         self._show_render_purpose[renderer] = bool(v)
 
+    def showingProxyPurpose(self, renderer: str | None = None) -> bool:
+        return self._show_proxy_purpose.get(renderer, False)
+
+    def showProxyPurpose(self, v: bool, renderer: str | None = None) -> None:
+        self._show_proxy_purpose[renderer] = bool(v)
+
+    def showingMaterials(self, renderer: str | None = None) -> bool:
+        return self._show_materials.get(renderer, True)
+
+    def showMaterials(self, v: bool, renderer: str | None = None) -> None:
+        self._show_materials[renderer] = bool(v)
+
     def stageSerial(self) -> int:
         return self._stage_serial
+
+    def renderPasses(self) -> tuple[str, ...]:
+        return tuple(self._render_passes)
+
+    def currentRenderPass(self) -> str:
+        return self._current_render_pass
+
+    def setRenderPass(self, pass_path: str) -> None:
+        self._current_render_pass = str(pass_path or "")
 
     def sceneGraphStageLocked(self) -> bool:
         return self._stage_locked
@@ -404,6 +430,133 @@ class TestM2ControllerAndAutoTurbo(unittest.TestCase):
             self.ctrl.restore(viewer=viewer)
         finally:
             hou.lop.setPanesFollowCurrentNode(orig_follow)
+
+    def test_v3_zero_churn_idle_lighting_purpose_ray_clamp_renderpass_and_quick_fixes(self) -> None:
+        import tempfile
+
+        viewer = _FakeSolarisSceneViewer("solaris_v3", self.stage_net, renderer="Houdini VK")
+        viewer._sg_selection = ["/shot/char"]
+        viewer._render_passes = ["/Render/Passes/char_beauty", "/Render/Passes/env_pass"]
+
+        snap_active = self.ctrl.activate_preset("live_draft", viewer=viewer, delegate_preference="Karma XPU")
+        self.assertEqual(snap_active.available_render_passes, ("/Render/Passes/char_beauty", "/Render/Passes/env_pass"))
+
+        # 1. Zero-churn idle Auto-Turbo ticks must return identical cached snapshot object & notify 0 listeners
+        self.ctrl.set_auto_turbo(True, viewer=viewer)
+        listener_events: list[object] = []
+        self.ctrl.add_listener(listener_events.append)
+        try:
+            s1 = self.ctrl.tick_auto_turbo(viewer=viewer, now=100.0)
+            listener_events.clear()
+            s2 = self.ctrl.tick_auto_turbo(viewer=viewer, now=100.06)
+            s3 = self.ctrl.tick_auto_turbo(viewer=viewer, now=100.12)
+            self.assertIs(s1, s2, "Idle Auto-Turbo tick must reuse cached SessionSnapshot without allocation!")
+            self.assertIs(s2, s3)
+            self.assertEqual(len(listener_events), 0)
+        finally:
+            self.ctrl.remove_listener(listener_events.append)
+
+        # 2. Lighting diagnostic modes ('dome', 'unlit', 'scene')
+        snap_dome = self.ctrl.set_lighting_mode("dome", viewer=viewer)
+        self.assertEqual(snap_dome.lighting_mode, "dome")
+        vals = self.ctrl.engine.read_stage_values(self.krs, snap_dome.settings_prim_path, ["karma:global:override_lighting"], True)
+        self.assertEqual(vals["karma:global:override_lighting"], "Dome Light")
+
+        snap_unlit = self.ctrl.set_lighting_mode("unlit", viewer=viewer)
+        vals_u = self.ctrl.engine.read_stage_values(self.krs, snap_unlit.settings_prim_path, ["karma:global:disable_lighting"], True)
+        self.assertTrue(vals_u["karma:global:disable_lighting"])
+
+        # 3. Geometry Purpose Toggle + Opt-In Ray Clamp + RenderPass switch
+        snap_proxy = self.ctrl.set_purpose_mode("proxy", viewer=viewer)
+        self.assertEqual(snap_proxy.purpose_mode, "proxy")
+        vals_p = self.ctrl.engine.read_stage_values(self.krs, snap_proxy.settings_prim_path, ["includedPurposes"], True)
+        self.assertEqual(list(vals_p["includedPurposes"]), ["default", "proxy"])
+
+        snap_rc = self.ctrl.set_ray_budget_clamp(True, viewer=viewer)
+        self.assertTrue(snap_rc.ray_budget_clamp)
+        vals_rc = self.ctrl.engine.read_stage_values(self.krs, snap_rc.settings_prim_path, ["karma:object:diffuselimit"], True)
+        self.assertAlmostEqual(vals_rc["karma:object:diffuselimit"], 1.0, places=3)
+
+        snap_pass = self.ctrl.set_render_pass("/Render/Passes/char_beauty", viewer=viewer)
+        self.assertEqual(snap_pass.active_render_pass, "/Render/Passes/char_beauty")
+
+        # 4. Payload Isolation + DrawMode BBox + Quick-Fix + Snapshot History + Precompile dry-check
+        snap_pay = self.ctrl.isolate_selected_payloads(viewer=viewer)
+        self.assertTrue(snap_pay.payload_isolated)
+        snap_bbox = self.ctrl.set_selected_draw_mode("bounds", viewer=viewer)
+        self.assertEqual(snap_bbox.draw_mode_proxy_count, 1)
+
+        snap_qf = self.ctrl.apply_advisory_quick_fix("disable_session_guiding", viewer=viewer)
+        vals_qf = self.ctrl.engine.read_stage_values(self.krs, snap_qf.settings_prim_path, ["karma:global:guiding_enable"], True)
+        self.assertFalse(vals_qf["karma:global:guiding_enable"])
+
+        pre_res = self.ctrl.launch_xpu_kernel_precompile(allow_ui_dialog=False, viewer=viewer)
+        self.assertIn("method", pre_res)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            png_path = os.path.join(tmp, "shot_v3.png")
+            viewer._vp.saveViewToFile = lambda p: open(p, "wb").write(b"\x89PNG\r\n\x1a\n")
+            snap_res = self.ctrl.quick_snapshot(output_path=png_path, viewer=viewer)
+            self.assertTrue(snap_res["ok"])
+            hist = self.ctrl.snapshot_history()
+            self.assertEqual(len(hist), 1)
+            self.assertEqual(hist[0]["lighting_mode"], "unlit")
+
+        # 5. Restore clears all v3.0 state cleanly!
+        restored = self.ctrl.restore(viewer=viewer)
+        self.assertEqual(restored.state, SessionState.READY_OFF)
+        self.assertEqual(restored.lighting_mode, "scene")
+        self.assertEqual(restored.purpose_mode, "render")
+        self.assertFalse(restored.ray_budget_clamp)
+        self.assertFalse(restored.payload_isolated)
+        self.assertEqual(restored.draw_mode_proxy_count, 0)
+
+    def test_v31_materials_visibility_guarantee_and_reset_tweaks(self) -> None:
+        viewer = _FakeSolarisSceneViewer("solaris_v31", self.stage_net, renderer="Houdini VK")
+        # Simulate user having disabled Materials and Render Purpose before activating Karma XPU
+        viewer.showMaterials(False, renderer="Karma XPU")
+        viewer.showRenderPurpose(False, renderer="Karma XPU")
+
+        snap_toggle = self.ctrl.toggle(viewer=viewer, delegate_preference="Karma XPU")
+        self.assertEqual(snap_toggle.observed_delegate, "Karma XPU")
+        self.assertTrue(viewer.showingMaterials("Karma XPU"))
+        self.assertTrue(viewer.showingRenderPurpose("Karma XPU"))
+        self.assertTrue(snap_toggle.materials_visible)
+
+        # Clay / Headlight AO suppresses materials intentionally; Unlit adds active_tweaks tag
+        snap_clay = self.ctrl.activate_preset("clay_headlight", viewer=viewer, delegate_preference="Karma XPU")
+        self.assertFalse(snap_clay.materials_visible)
+        self.assertIn("Clay / Headlight AO", snap_clay.materials_status_note)
+
+        snap_unlit = self.ctrl.set_lighting_mode("unlit", viewer=viewer)
+        self.assertFalse(snap_unlit.materials_visible)
+        self.assertTrue(any("Light:" in t for t in snap_unlit.active_tweaks))
+
+        # Adding Focus Crop + Proxy Purpose populates active_tweaks working-memory strip
+        self.ctrl.set_focus_crop("center_50", viewer=viewer)
+        snap_proxy = self.ctrl.set_purpose_mode("proxy", viewer=viewer)
+        self.assertFalse(snap_proxy.materials_visible)
+        self.assertGreaterEqual(len(snap_proxy.active_tweaks), 2)
+
+        # 1-click Show Materials restores Scene Lights, Render Purpose, & showingMaterials
+        snap_fixed = self.ctrl.ensure_materials_visible(viewer=viewer, delegate_preference="Karma XPU")
+        self.assertTrue(snap_fixed.materials_visible)
+        self.assertEqual(snap_fixed.lighting_mode, "scene")
+        self.assertEqual(snap_fixed.purpose_mode, "render")
+        self.assertTrue(viewer.showingMaterials("Karma XPU"))
+        self.assertTrue(viewer.showingRenderPurpose("Karma XPU"))
+
+        # Reset Tweaks clears remaining crop/freeze/clamp tweaks without exiting RT
+        snap_cleared = self.ctrl.reset_tweaks(viewer=viewer)
+        self.assertTrue(snap_cleared.override_active)
+        self.assertEqual(snap_cleared.focus_crop, "full")
+        self.assertEqual(snap_cleared.active_tweaks, ())
+
+        # Restore returns pre-session viewer materials & purpose flags cleanly
+        restored = self.ctrl.restore(viewer=viewer)
+        self.assertEqual(restored.state, SessionState.READY_OFF)
+        self.assertFalse(viewer.showingMaterials("Karma XPU"))
+        self.assertFalse(viewer.showingRenderPurpose("Karma XPU"))
 
 
 if __name__ == "__main__":

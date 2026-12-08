@@ -72,8 +72,13 @@ _XPU_ENV_KEYS = (
     "KARMA_XPU_DISABLE_OPTIX_DEVICE",
     "KARMA_XPU_DISABLE_EMBREE_DEVICE",
     "KARMA_XPU_MAX_SHADER_COMPLEXITY",
+    "KARMA_XPU_MAX_SHADER_TEXTURE_RES",
     "HOUDINI_OCL_DEVICETYPE",
     "HOUDINI_OCL_DEVICENUMBER",
+)
+
+_UNMIPPED_RASTER_EXTS: frozenset[str] = frozenset(
+    {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".tga", ".bmp"}
 )
 
 _SHADER_FILE_ATTRS = (
@@ -114,6 +119,9 @@ class StageTelemetry:
     non_light_tree_light_paths: list[str] = field(default_factory=list)
     double_denoiser_paths: list[str] = field(default_factory=list)
     hardware_summary: str = UNKNOWN
+    unmipped_texture_paths: list[str] = field(default_factory=list)
+    guiding_enabled_settings: list[str] = field(default_factory=list)
+    active_motion_blur_cameras: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -142,6 +150,9 @@ class StageTelemetry:
             "non_light_tree_light_paths": list(self.non_light_tree_light_paths),
             "double_denoiser_paths": list(self.double_denoiser_paths),
             "hardware_summary": self.hardware_summary,
+            "unmipped_texture_paths": list(self.unmipped_texture_paths),
+            "guiding_enabled_settings": list(self.guiding_enabled_settings),
+            "active_motion_blur_cameras": list(self.active_motion_blur_cameras),
         }
 
 
@@ -158,6 +169,8 @@ class SceneAdvisory:
     target_paths: list[str] = field(default_factory=list)
     triggers_restart: bool = False
     action_kind: str = "advisory_only"
+    quick_fix_id: str = ""
+    quick_fix_label: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -170,6 +183,8 @@ class SceneAdvisory:
             "target_paths": list(self.target_paths),
             "triggers_restart": self.triggers_restart,
             "action_kind": self.action_kind,
+            "quick_fix_id": self.quick_fix_id,
+            "quick_fix_label": self.quick_fix_label,
         }
 
 
@@ -642,24 +657,44 @@ def _has_image_filter_list_on_prim(prim: Any, type_name: str, applied_schemas: s
     return False
 
 
-def _is_op_cop_path(val: Any) -> bool:
+def _extract_asset_path_text(val: Any) -> str:
     if val is None:
-        return False
+        return ""
+    raw_resolved = getattr(val, "resolvedPath", None)
+    if raw_resolved:
+        return str(raw_resolved).strip()
     raw = getattr(val, "path", None)
-    path_text = str(raw if raw is not None else val).strip().lower()
+    return str(raw if raw is not None else val).strip()
+
+
+def _is_op_cop_path(val: Any) -> bool:
+    path_text = _extract_asset_path_text(val).lower()
     return path_text.startswith("op:") and (
         "cop" in path_text or "texturemateriallibrary" in path_text or path_text.startswith("op:/")
     )
 
 
-def _shader_has_embedded_cop_op_path(prim: Any, type_name: str) -> bool:
-    if type_name != "Shader":
+def _is_unmipped_raster_path(val: Any) -> bool:
+    path_text = _extract_asset_path_text(val).lower()
+    if not path_text or path_text.startswith("op:"):
         return False
+    # Strip query/UDIM anchors cleanly before checking extension.
+    clean = path_text.split("?", 1)[0].split("#", 1)[0]
+    for ext in _UNMIPPED_RASTER_EXTS:
+        if clean.endswith(ext):
+            return True
+    return False
+
+
+def _iter_shader_texture_values(prim: Any, type_name: str) -> Iterable[Any]:
+    if type_name != "Shader":
+        return
     checked: set[str] = set()
     for attr_name in _SHADER_FILE_ATTRS:
         checked.add(attr_name)
-        if _is_op_cop_path(_get_attr_value(prim, attr_name)):
-            return True
+        val = _get_attr_value(prim, attr_name)
+        if val is not None:
+            yield val
     get_authored = getattr(prim, "GetAuthoredAttributes", None)
     if callable(get_authored):
         try:
@@ -674,11 +709,30 @@ def _shader_has_embedded_cop_op_path(prim: Any, type_name: str) -> bool:
                     tok in name.lower() for tok in ("file", "texture", "image", "map")
                 ):
                     get_fn = getattr(attr, "Get", None)
-                    if callable(get_fn) and _is_op_cop_path(get_fn()):
-                        return True
+                    if callable(get_fn):
+                        val = get_fn()
+                        if val is not None:
+                            yield val
         except Exception:
             pass
-    return False
+
+
+def _inspect_shader_texture_flags(prim: Any, type_name: str) -> tuple[bool, bool]:
+    has_cop = False
+    has_unmipped = False
+    for val in _iter_shader_texture_values(prim, type_name):
+        if not has_cop and _is_op_cop_path(val):
+            has_cop = True
+        if not has_unmipped and _is_unmipped_raster_path(val):
+            has_unmipped = True
+        if has_cop and has_unmipped:
+            break
+    return has_cop, has_unmipped
+
+
+def _shader_has_embedded_cop_op_path(prim: Any, type_name: str) -> bool:
+    has_cop, _ = _inspect_shader_texture_flags(prim, type_name)
+    return has_cop
 
 
 def _read_env_value(key: str, hou_module: Any | None = None) -> str | None:
@@ -834,6 +888,11 @@ def scan_stage_bottlenecks(
     non_light_tree_light_paths: list[str] = []
     uniform_light_sampling_settings: list[str] = []
     builtin_denoise_settings_paths: list[str] = []
+    unmipped_texture_paths: list[str] = []
+    guiding_enabled_settings: list[str] = []
+    active_motion_blur_cameras: list[str] = []
+    instantaneous_shutter_active = False
+    motion_blur_disabled = False
 
     bindings_cache = None
     collection_cache = None
@@ -881,6 +940,22 @@ def scan_stage_bottlenecks(
             lsm = _get_attr_value(prim, "karma:global:light_sampling_mode")
             if isinstance(lsm, str) and lsm.strip().lower() == "uniform" and prim_path:
                 uniform_light_sampling_settings.append(prim_path)
+            if _get_attr_value(prim, "karma:global:guiding_enable") is True and prim_path:
+                guiding_enabled_settings.append(prim_path)
+            if _get_attr_value(prim, "instantaneousShutter") is True:
+                instantaneous_shutter_active = True
+            if _get_attr_value(prim, "disableMotionBlur") is True:
+                motion_blur_disabled = True
+
+        if type_name == "Camera" and prim_path:
+            if _has_attr_value(prim, "shutter:open") or _has_attr_value(prim, "shutter:close"):
+                s_open = _get_attr_value(prim, "shutter:open", 0.0)
+                s_close = _get_attr_value(prim, "shutter:close", 0.0)
+                try:
+                    if float(s_close) > float(s_open):
+                        active_motion_blur_cameras.append(prim_path)
+                except (TypeError, ValueError):
+                    pass
 
         if "gaussiansplat" in type_name.lower() or type_name == "ParticleField3DGaussianSplat":
             if prim_path:
@@ -940,9 +1015,11 @@ def scan_stage_bottlenecks(
             ) and prim_path:
                 principled_shader_paths.append(prim_path)
 
-        if _shader_has_embedded_cop_op_path(prim, type_name):
-            if prim_path:
-                embedded_cop_shader_paths.append(prim_path)
+        has_cop_tex, has_unmipped_tex = _inspect_shader_texture_flags(prim, type_name)
+        if has_cop_tex and prim_path:
+            embedded_cop_shader_paths.append(prim_path)
+        if has_unmipped_tex and prim_path and len(unmipped_texture_paths) < 16:
+            unmipped_texture_paths.append(prim_path)
 
     flat_hierarchy_parents = [
         f"{p} ({count} children)"
@@ -1221,7 +1298,89 @@ def scan_stage_bottlenecks(
                 ),
                 target_paths=list(targets),
                 triggers_restart=False,
-                action_kind="usd_attribute_edit",
+                action_kind="session_quick_fix",
+                quick_fix_id="enable_light_tree",
+                quick_fix_label="Enable Light Tree (0-Restart)",
+            )
+        )
+
+    # 9b. Spatial path guiding active during interactive lookdev
+    if guiding_enabled_settings:
+        advisories.append(
+            SceneAdvisory(
+                id="ipr_path_guiding_overhead",
+                severity="info",
+                category="sampling",
+                title="Indirect Path Guiding Active During Interactive Lookdev",
+                mechanism=(
+                    f"RenderSettings ({', '.join(guiding_enabled_settings[:2])}) enables "
+                    "karma:global:guiding_enable=True. Building spatial guiding trees slows "
+                    "progressive interactive IPR feedback when editing lights or materials."
+                ),
+                recommendation=(
+                    "Disable karma:global:guiding_enable temporarily in LOP:Custom for faster "
+                    "lookdev responsiveness (final render RenderSettings stays untouched)."
+                ),
+                target_paths=list(guiding_enabled_settings),
+                triggers_restart=False,
+                action_kind="session_quick_fix",
+                quick_fix_id="disable_session_guiding",
+                quick_fix_label="Disable Guiding in Viewport",
+            )
+        )
+
+    # 9c. Non-tiled / un-mipmapped raster textures in Karma XPU
+    if unmipped_texture_paths:
+        advisories.append(
+            SceneAdvisory(
+                id="unmipped_raster_textures",
+                severity="warning",
+                category="textures",
+                title="Non-Tiled / Un-Mipmapped Raster Textures Detected",
+                mechanism=(
+                    f"Found {len(unmipped_texture_paths)} shader(s) referencing non-tiled raster formats "
+                    "(.png/.jpg/.tif/.tga). Un-mipmapped textures decode at full resolution into Karma XPU "
+                    "VRAM instead of streaming tiled .rat/.exr mips."
+                ),
+                recommendation=(
+                    "Convert heavy textures to tiled .rat/.exr or apply 2x mip-shrink "
+                    "(karma:global:mtlx_imagewidth=2.0) in LOP:Custom during lookdev."
+                ),
+                target_paths=list(unmipped_texture_paths),
+                triggers_restart=False,
+                action_kind="session_quick_fix",
+                quick_fix_id="shrink_session_mipmaps",
+                quick_fix_label="Apply 2x Mip-Shrink",
+            )
+        )
+
+    # 9d. Camera shutter motion blur active during interactive lookdev
+    filtered_mb_cameras = (
+        active_motion_blur_cameras
+        if (active_motion_blur_cameras and not instantaneous_shutter_active and not motion_blur_disabled)
+        else []
+    )
+    if filtered_mb_cameras:
+        advisories.append(
+            SceneAdvisory(
+                id="motion_blur_shutter_overhead",
+                severity="info",
+                category="camera",
+                title="Camera Shutter Motion Blur Active During Lookdev",
+                mechanism=(
+                    f"Camera(s) {', '.join(filtered_mb_cameras[:3])} have an open shutter window "
+                    "(shutter:close > shutter:open) without instantaneousShutter=True, adding "
+                    "motion-blurred ray tracing variance during interactive lookdev."
+                ),
+                recommendation=(
+                    "Enable instantaneousShutter=True in LOP:Custom for zero-restart noise "
+                    "reduction (never use disableMotionBlur, which restarts Hydra)."
+                ),
+                target_paths=list(filtered_mb_cameras),
+                triggers_restart=False,
+                action_kind="session_quick_fix",
+                quick_fix_id="enable_instantaneous_shutter",
+                quick_fix_label="Freeze Shutter (0-Restart)",
             )
         )
 
@@ -1264,12 +1423,14 @@ def scan_stage_bottlenecks(
                         "Karma XPU compilation incurs multi-second cold-start stalls."
                     ),
                     recommendation=(
-                        "Run SideFX 'Karma -> Pre-compile Shaders' or 'husk --precompile-shaders' "
-                        "once per driver update to warm the Houdini 22 OptiX cache."
+                        "Use Render -> Pre-compile Karma XPU Render Kernels "
+                        "(karma_precompile_xpu / Warm OptiX button) once per driver update to warm the Houdini 22 OptiX cache."
                     ),
                     target_paths=[hw_snap.optix_cache_dir] if hw_snap.optix_cache_dir else [],
                     triggers_restart=False,
-                    action_kind="precompile_cache",
+                    action_kind="session_quick_fix",
+                    quick_fix_id="warm_optix_cache",
+                    quick_fix_label="Warm OptiX Kernels",
                 )
             )
         if hw_snap.vram_eviction_risk in ("WARN", "CRITICAL"):
@@ -1290,7 +1451,9 @@ def scan_stage_bottlenecks(
                     ),
                     target_paths=[],
                     triggers_restart=False,
-                    action_kind="vram_hygiene",
+                    action_kind="session_quick_fix",
+                    quick_fix_id="enable_res_scale_50",
+                    quick_fix_label="Apply 0.5x Res Scale",
                 )
             )
 
@@ -1322,8 +1485,68 @@ def scan_stage_bottlenecks(
         non_light_tree_light_paths=non_light_tree_light_paths,
         double_denoiser_paths=double_denoiser_paths,
         hardware_summary=hw_snap.summary_badge,
+        unmipped_texture_paths=unmipped_texture_paths,
+        guiding_enabled_settings=guiding_enabled_settings,
+        active_motion_blur_cameras=filtered_mb_cameras,
     )
     return telemetry, advisories
+
+
+class StageAdvisorCache:
+    """Bounded stage-serial memoization cache for read-only stage bottleneck scans."""
+
+    def __init__(self, max_entries: int = 16) -> None:
+        self._max_entries = max(1, int(max_entries))
+        self._entries: dict[tuple[str, str, str], tuple[StageTelemetry, list[SceneAdvisory]]] = {}
+
+    def get_or_scan(
+        self,
+        display_lop: Any,
+        *,
+        lopnet: Any | None = None,
+        hou_module: Any | None = None,
+        stage_serial: int | str | None = None,
+        force_refresh: bool = False,
+        max_prims: int = 50000,
+    ) -> tuple[StageTelemetry, list[SceneAdvisory]]:
+        """Return memoized ``(telemetry, advisories)`` when ``stage_serial`` matches."""
+        lop_path = _safe_node_path(lopnet)
+        disp_path = _safe_node_path(display_lop)
+        serial = stage_serial
+        if serial is None:
+            stage = _read_stage_readonly(display_lop)
+            serial = _extract_stage_serial(display_lop, stage)
+        serial_key = str(serial) if serial not in (None, "", UNKNOWN) else ""
+        cache_key = (lop_path, disp_path, serial_key)
+
+        if not force_refresh and serial_key and cache_key in self._entries:
+            cached_telemetry, cached_advisories = self._entries[cache_key]
+            # Refresh LRU insertion order cleanly.
+            del self._entries[cache_key]
+            self._entries[cache_key] = (cached_telemetry, cached_advisories)
+            return cached_telemetry, list(cached_advisories)
+
+        telemetry, advisories = scan_stage_bottlenecks(
+            display_lop,
+            lopnet=lopnet,
+            hou_module=hou_module,
+            max_prims=max_prims,
+        )
+        effective_serial = serial_key or (
+            str(telemetry.stage_serial)
+            if telemetry.stage_serial not in (None, "", UNKNOWN)
+            else ""
+        )
+        if effective_serial:
+            store_key = (lop_path, disp_path, effective_serial)
+            self._entries[store_key] = (telemetry, list(advisories))
+            while len(self._entries) > self._max_entries:
+                oldest = next(iter(self._entries))
+                del self._entries[oldest]
+        return telemetry, advisories
+
+    def clear(self) -> None:
+        self._entries.clear()
 
 
 def _default_ledger_path() -> Path:
@@ -1545,6 +1768,7 @@ __all__ = [
     "UNKNOWN",
     "StageTelemetry",
     "SceneAdvisory",
+    "StageAdvisorCache",
     "LedgerEntry",
     "scan_stage_bottlenecks",
     "LatencyLedger",

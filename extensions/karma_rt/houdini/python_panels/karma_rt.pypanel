@@ -5,7 +5,7 @@
  used by the application.  Note, that two definitions of the
  same interface or of the interfaces menu are not allowed
  in a single file. -->
-  <interface name="karma_rt_panel" label="Karma RT" icon="ROP_karma" showNetworkNavigationBar="false" help_url="">
+  <interface name="karma_rt_panel" label="Karma RT" icon="karmart_rt_power" showNetworkNavigationBar="false" help_url="">
     <script><![CDATA[def onCreateInterface():
     from karma_rt.ui.panel import create_panel
     return create_panel()

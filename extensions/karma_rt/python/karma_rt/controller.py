@@ -24,6 +24,7 @@ from .advisor import (
     UNKNOWN,
     LatencyLedger,
     SceneAdvisory,
+    StageAdvisorCache,
     StageTelemetry,
     scan_stage_bottlenecks,
 )
@@ -36,6 +37,7 @@ from .auto_turbo import (
 from .catalog import (
     DEFAULT_RENDERER_LABELS,
     H22Catalog,
+    HOUDINI_RT_ALIASES,
     KARMA_CPU_ALIASES,
     KARMA_XPU_ALIASES,
     VULKAN_ALIASES,
@@ -46,10 +48,15 @@ from .hardware import HardwareSnapshot, probe_hardware
 from .preflight import PreflightReport, run_preflight as _run_preflight
 from .presets import (
     FOCUS_CROP_REGIONS,
+    LIGHTING_DIAGNOSTIC_MODES,
+    PURPOSE_MODES,
+    RAY_BUDGET_CLAMP_OVERRIDES,
     SUPPORTED_DENOISER_ENGINES,
     SUPPORTED_RESOLUTION_SCALES,
     PresetSpec,
     build_focus_crop_override,
+    build_lighting_mode_override,
+    build_purpose_mode_override,
     build_resolution_scale_override,
     get_presets,
     strip_builtin_denoiser_if_usd_image_filters,
@@ -88,6 +95,11 @@ _ACTIVE_STATES: frozenset[str] = frozenset(
 
 _VULKAN_ALIASES_FOLDED: frozenset[str] = frozenset(a.casefold() for a in VULKAN_ALIASES)
 _KARMA_CPU_ALIASES_FOLDED: frozenset[str] = frozenset(a.casefold() for a in KARMA_CPU_ALIASES)
+_HOUDINI_RT_ALIASES_FOLDED: frozenset[str] = frozenset(a.casefold() for a in HOUDINI_RT_ALIASES)
+
+
+def _is_houdinirt_label(delegate_label: str) -> bool:
+    return bool(delegate_label and delegate_label.strip().casefold() in _HOUDINI_RT_ALIASES_FOLDED)
 
 
 class KarmaSessionError(RuntimeError):
@@ -151,10 +163,23 @@ class SessionSnapshot:
     solo_geometry_count: int = 0
     solo_lights_count: int = 0
     usd_image_filters_detected: bool = False
+    lighting_mode: str = "scene"
+    purpose_mode: str = "render"
+    ray_budget_clamp: bool = False
+    payload_isolated: bool = False
+    draw_mode_proxy_count: int = 0
+    active_render_pass: str = ""
+    available_render_passes: tuple[str, ...] = ()
+    snapshot_count: int = 0
+    materials_visible: bool = True
+    materials_status_note: str = ""
+    active_tweaks: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["available_delegates"] = list(self.available_delegates)
+        payload["available_render_passes"] = list(self.available_render_passes)
+        payload["active_tweaks"] = list(self.active_tweaks)
         if hasattr(self.last_receipt, "to_dict") and callable(self.last_receipt.to_dict):
             payload["last_receipt"] = self.last_receipt.to_dict()
         return payload
@@ -210,10 +235,22 @@ class _ViewerLease:
     previous_vk_settings: dict[str, bool] = field(default_factory=dict)
     previous_stage_locked: bool | None = None
     previous_panes_follow: bool | None = None
+    previous_show_render_purpose: bool | None = None
+    previous_show_proxy_purpose: bool | None = None
+    previous_show_materials: bool | None = None
+    previous_vp_show_materials: bool | None = None
+    previous_shaded_modes: dict[str, Any] = field(default_factory=dict)
     focus_crop: str = "full"
     resolution_scale: float = 1.0
+    lighting_mode: str = "scene"
+    purpose_mode: str = "render"
+    ray_budget_clamp: bool = False
+    quick_fix_overrides: dict[str, tuple[str, Any]] = field(default_factory=dict)
     usd_image_filters_detected: bool = False
     solo_modified: bool = False
+    payload_modified: bool = False
+    draw_mode_modified: bool = False
+    last_snapshot: SessionSnapshot | None = None
     event_callback: Callable[..., Any] | None = None
 
 
@@ -662,6 +699,330 @@ def _get_show_hydra_procedurals(viewer: Any) -> bool | None:
     return None
 
 
+def _get_show_render_purpose(viewer: Any, renderer: str | None = None) -> bool | None:
+    if viewer is None:
+        return None
+    for method_name in ("showingRenderPurpose", "isShowingRenderPurpose", "displayRenderPurpose"):
+        fn = getattr(viewer, method_name, None)
+        if not callable(fn):
+            continue
+        if renderer:
+            try:
+                return bool(fn(renderer))
+            except TypeError:
+                pass
+            except Exception:
+                pass
+        try:
+            return bool(fn())
+        except TypeError:
+            continue
+        except Exception:
+            continue
+    return None
+
+
+def _set_show_render_purpose(viewer: Any, enabled: bool, renderer: str | None = None) -> bool:
+    if viewer is None:
+        return False
+    for method_name in ("showRenderPurpose", "setShowRenderPurpose", "setDisplayRenderPurpose"):
+        fn = getattr(viewer, method_name, None)
+        if not callable(fn):
+            continue
+        if renderer:
+            try:
+                fn(bool(enabled), renderer)
+                return True
+            except TypeError:
+                pass
+            except Exception:
+                pass
+        try:
+            fn(bool(enabled))
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _get_show_proxy_purpose(viewer: Any, renderer: str | None = None) -> bool | None:
+    if viewer is None:
+        return None
+    for method_name in ("showingProxyPurpose", "isShowingProxyPurpose"):
+        fn = getattr(viewer, method_name, None)
+        if not callable(fn):
+            continue
+        if renderer:
+            try:
+                return bool(fn(renderer))
+            except TypeError:
+                pass
+            except Exception:
+                pass
+        try:
+            return bool(fn())
+        except Exception:
+            continue
+    return None
+
+
+def _set_show_proxy_purpose(viewer: Any, enabled: bool, renderer: str | None = None) -> bool:
+    if viewer is None:
+        return False
+    for method_name in ("showProxyPurpose", "setShowProxyPurpose"):
+        fn = getattr(viewer, method_name, None)
+        if not callable(fn):
+            continue
+        if renderer:
+            try:
+                fn(bool(enabled), renderer)
+                return True
+            except TypeError:
+                pass
+            except Exception:
+                pass
+        try:
+            fn(bool(enabled))
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def _get_showing_materials(viewer: Any, renderer: str | None = None) -> bool | None:
+    if viewer is None:
+        return None
+    for method_name in ("showingMaterials", "isShowingMaterials"):
+        fn = getattr(viewer, method_name, None)
+        if not callable(fn):
+            continue
+        if renderer:
+            try:
+                return bool(fn(renderer))
+            except TypeError:
+                pass
+            except Exception:
+                pass
+        try:
+            return bool(fn())
+        except Exception:
+            continue
+    settings = _cur_viewport_settings(viewer)
+    if settings is not None:
+        fn = getattr(settings, "showingMaterials", None)
+        if callable(fn):
+            try:
+                return bool(fn())
+            except Exception:
+                pass
+    return None
+
+
+def _get_vp_show_materials(viewer: Any) -> bool | None:
+    settings = _cur_viewport_settings(viewer)
+    if settings is None:
+        return None
+    fn = getattr(settings, "showingMaterials", None)
+    if callable(fn):
+        try:
+            return bool(fn())
+        except Exception:
+            return None
+    return None
+
+
+def _capture_wire_shaded_modes(viewer: Any, hou_module: Any) -> dict[str, Any]:
+    """Capture SceneObject/DisplayModel display-set shading modes prior to RT activation."""
+    if hou_module is None or not hasattr(hou_module, "displaySetType"):
+        return {}
+    settings = _cur_viewport_settings(viewer)
+    if settings is None or not callable(getattr(settings, "displaySet", None)):
+        return {}
+    captured: dict[str, Any] = {}
+    for set_key in ("SceneObject", "DisplayModel"):
+        ds_enum = getattr(hou_module.displaySetType, set_key, None)
+        if ds_enum is None:
+            continue
+        try:
+            ds = settings.displaySet(ds_enum)
+            if ds is not None and callable(getattr(ds, "shadedMode", None)):
+                captured[set_key] = ds.shadedMode()
+        except Exception:
+            pass
+    return captured
+
+
+def _set_show_materials(
+    viewer: Any,
+    enabled: bool,
+    renderer: str | None = None,
+    hou_module: Any = None,
+) -> bool:
+    if viewer is None:
+        return False
+    applied = False
+    for method_name in ("showMaterials", "setShowMaterials"):
+        fn = getattr(viewer, method_name, None)
+        if not callable(fn):
+            continue
+        if renderer:
+            try:
+                fn(bool(enabled), renderer)
+                applied = True
+                break
+            except TypeError:
+                pass
+            except Exception:
+                pass
+        try:
+            fn(bool(enabled))
+            applied = True
+            break
+        except Exception:
+            continue
+
+    for vp in _iter_viewports(viewer):
+        settings_fn = getattr(vp, "settings", None)
+        if not callable(settings_fn):
+            continue
+        try:
+            settings = settings_fn()
+        except Exception:
+            continue
+        if settings is None:
+            continue
+        s_fn = getattr(settings, "showMaterials", None)
+        if callable(s_fn):
+            try:
+                s_fn(bool(enabled))
+                applied = True
+            except Exception:
+                pass
+        if enabled and hou_module is not None and hasattr(hou_module, "displaySetType") and hasattr(hou_module, "glShadingType"):
+            ds_fn = getattr(settings, "displaySet", None)
+            smooth_type = getattr(hou_module.glShadingType, "Smooth", None)
+            wire_names = {"Wire", "WireGhost", "WireBoundingBox", "HiddenLineInvisible", "HiddenLineGhost"}
+            if callable(ds_fn) and smooth_type is not None:
+                for set_key in ("SceneObject", "DisplayModel"):
+                    ds_enum = getattr(hou_module.displaySetType, set_key, None)
+                    if ds_enum is None:
+                        continue
+                    try:
+                        ds = ds_fn(ds_enum)
+                        cur_mode = ds.shadedMode() if ds is not None and callable(getattr(ds, "shadedMode", None)) else None
+                        cur_name = getattr(cur_mode, "name", lambda: str(cur_mode))() if cur_mode is not None else ""
+                        if cur_name.rsplit(".", 1)[-1] in wire_names and callable(getattr(ds, "setShadedMode", None)):
+                            ds.setShadedMode(smooth_type)
+                    except Exception:
+                        pass
+    return applied
+
+
+def _compute_material_and_tweak_status(
+    *,
+    observed_delegate: str,
+    active_preset_id: str,
+    showing_materials: bool | None,
+    lighting_mode: str,
+    purpose_mode: str,
+    focus_crop: str,
+    resolution_scale: float,
+    ray_budget_clamp: bool,
+    viewport_frozen: bool,
+    stage_pinned: bool,
+    payload_isolated: bool,
+    draw_mode_proxy_count: int,
+    solo_geo_count: int,
+    solo_light_count: int,
+) -> tuple[bool, str, tuple[str, ...]]:
+    """Compute truthful material-visibility status and active working-memory tweak tags."""
+    if showing_materials is False:
+        mat_vis, mat_note = False, "Viewport 'Show Materials' is OFF (click Show Materials)."
+    elif active_preset_id == "clay_headlight" or lighting_mode == "headlight":
+        mat_vis, mat_note = False, "Clay / Headlight AO active (materials suppressed)."
+    elif lighting_mode in ("unlit", "emissive"):
+        mat_label = LIGHTING_DIAGNOSTIC_MODES.get(lighting_mode, (lighting_mode,))[0]
+        mat_vis, mat_note = False, f"Lighting mode '{mat_label}' active (materials hidden)."
+    elif purpose_mode == "proxy":
+        mat_vis, mat_note = False, "Proxy Geo purpose active (showing proxy geometry)."
+    elif _is_houdinirt_label(observed_delegate):
+        mat_vis, mat_note = False, "HoudiniRT delegate active (switch to Karma XPU/CPU for full MaterialX)."
+    else:
+        mat_vis, mat_note = True, ""
+
+    tweaks: list[str] = []
+    if focus_crop and focus_crop != "full":
+        short_crop = "Crop 50%" if focus_crop == "center_50" else ("Crop 33%" if focus_crop == "center_33" else focus_crop)
+        tweaks.append(short_crop)
+    if abs(float(resolution_scale) - 1.0) >= 1e-4:
+        tweaks.append(f"Res {int(round(float(resolution_scale) * 100))}%")
+    if lighting_mode and lighting_mode != "scene":
+        lbl = LIGHTING_DIAGNOSTIC_MODES.get(lighting_mode, (lighting_mode,))[0]
+        tweaks.append(f"Light: {lbl}")
+    if purpose_mode and purpose_mode != "render":
+        tweaks.append("Proxy Geo")
+    if ray_budget_clamp:
+        tweaks.append("Ray Clamp")
+    if viewport_frozen:
+        tweaks.append("Frozen")
+    if stage_pinned:
+        tweaks.append("Pinned")
+    if payload_isolated:
+        tweaks.append("Payloads Isolated")
+    if draw_mode_proxy_count > 0:
+        tweaks.append(f"BBox({draw_mode_proxy_count})")
+    if solo_geo_count > 0:
+        tweaks.append(f"Solo G({solo_geo_count})")
+    if solo_light_count > 0:
+        tweaks.append(f"Solo L({solo_light_count})")
+
+    return mat_vis, mat_note, tuple(tweaks)
+
+
+def _get_render_passes(viewer: Any) -> tuple[str, ...]:
+    if viewer is None:
+        return ()
+    fn = getattr(viewer, "renderPasses", None)
+    if not callable(fn):
+        return ()
+    try:
+        raw = fn() or ()
+    except Exception:
+        return ()
+    seen: list[str] = []
+    for item in raw:
+        val = str(item).strip()
+        if val and val not in seen:
+            seen.append(val)
+    return tuple(seen)
+
+
+def _get_current_render_pass(viewer: Any) -> str:
+    if viewer is None:
+        return ""
+    fn = getattr(viewer, "currentRenderPass", None)
+    if not callable(fn):
+        return ""
+    try:
+        val = fn()
+        return str(val).strip() if val else ""
+    except Exception:
+        return ""
+
+
+def _set_render_pass(viewer: Any, render_pass_path: str) -> bool:
+    if viewer is None:
+        return False
+    fn = getattr(viewer, "setRenderPass", None)
+    if not callable(fn):
+        return False
+    try:
+        fn(str(render_pass_path))
+        return True
+    except Exception:
+        return False
+
+
 def _set_show_hydra_procedurals(viewer: Any, enabled: bool) -> bool:
     for method_name in ("setShowHydraProcedurals", "showHydraProcedurals"):
         fn = getattr(viewer, method_name, None)
@@ -915,6 +1276,11 @@ class KarmaSessionController:
         self._show_stats_prefs: dict[str, bool] = {}
         self._focus_crop_prefs: dict[str, str] = {}
         self._res_scale_prefs: dict[str, float] = {}
+        self._lighting_mode_prefs: dict[str, str] = {}
+        self._purpose_mode_prefs: dict[str, str] = {}
+        self._ray_clamp_prefs: dict[str, bool] = {}
+        self._snapshot_history: list[dict[str, Any]] = []
+        self._advisor_cache: StageAdvisorCache = StageAdvisorCache(max_entries=16)
         self._saved_panes_follow: bool | None = None
         self._unleased_yielded_keys: set[str] = set()
         self._listeners: list[Callable[[SessionSnapshot], Any]] = []
@@ -1025,10 +1391,14 @@ class KarmaSessionController:
             )
             if lease.turbo_engaged:
                 overrides = unwrap_typed_overrides(
-                    build_turbo_merged_overrides(lease.base_typed_overrides, self.catalog)
+                    build_turbo_merged_overrides(
+                        lease.base_typed_overrides,
+                        self.catalog,
+                        allow_restart=lease.allow_restart,
+                    )
                 )
                 preset_tag = f"{lease.active_preset_id}:turbo"
-                allow_restart = False
+                allow_restart = lease.allow_restart
             else:
                 overrides = dict(lease.active_overrides)
                 preset_tag = lease.active_preset_id
@@ -1041,6 +1411,7 @@ class KarmaSessionController:
                     session_id=lease.session_id,
                     catalog=self.catalog,
                     display_lop=display_node,
+                    renderpass_path=_get_current_render_pass(lease.viewer),
                     allow_restart=allow_restart,
                 )
 
@@ -1705,6 +2076,8 @@ class KarmaSessionController:
 
         solo_geo_count = 0
         solo_light_count = 0
+        payload_isolated = False
+        draw_mode_proxy_count = 0
         if lopnet_node is not None and display_lop is not None:
             try:
                 solo_state = self.engine.get_solo_state(lopnet_node, display_lop=display_lop)
@@ -1712,10 +2085,19 @@ class KarmaSessionController:
                 solo_light_count = len(solo_state.get("lights", ()))
             except Exception:
                 pass
+        if lopnet_node is not None:
+            try:
+                payload_isolated = self.engine.is_payload_isolated(lopnet_node)
+                draw_mode_proxy_count = len(self.engine.get_draw_mode_proxy_paths(lopnet_node))
+            except Exception:
+                pass
 
         stage_serial = _get_stage_serial(viewer, display_lop)
         live_paused = _get_viewer_paused(viewer)
         live_render_stats = _get_show_render_time(viewer)
+        active_render_pass = _get_current_render_pass(viewer)
+        available_render_passes = _get_render_passes(viewer)
+        snapshot_count = len(self._snapshot_history)
 
         if lease is not None:
             pending_op = pending_op_override if pending_op_override is not None else ""
@@ -1728,13 +2110,30 @@ class KarmaSessionController:
                     pending_op = "pausing" if lease.pending_pause.target_paused else "resuming"
 
             state = state_override if state_override is not None else lease.state
-            return SessionSnapshot(
+            delegate_now = observed_delegate or lease.owned_delegate
+            mat_vis, mat_note, tweaks = _compute_material_and_tweak_status(
+                observed_delegate=delegate_now,
+                active_preset_id=lease.active_preset_id,
+                showing_materials=_get_showing_materials(viewer, delegate_now),
+                lighting_mode=lease.lighting_mode,
+                purpose_mode=lease.purpose_mode,
+                focus_crop=lease.focus_crop,
+                resolution_scale=lease.resolution_scale,
+                ray_budget_clamp=lease.ray_budget_clamp,
+                viewport_frozen=live_frozen,
+                stage_pinned=live_stage_pinned,
+                payload_isolated=payload_isolated,
+                draw_mode_proxy_count=draw_mode_proxy_count,
+                solo_geo_count=solo_geo_count,
+                solo_light_count=solo_light_count,
+            )
+            snap = SessionSnapshot(
                 state=state,
                 viewer_name=v_name or lease.viewer_name,
                 lopnet_path=lopnet_path,
                 display_lop_path=display_lop_path,
                 settings_prim_path=settings_prim_path,
-                observed_delegate=observed_delegate or lease.owned_delegate,
+                observed_delegate=delegate_now,
                 previous_renderer=lease.previous_renderer,
                 active_preset_id=lease.active_preset_id,
                 auto_turbo_enabled=lease.auto_turbo_enabled,
@@ -1766,7 +2165,21 @@ class KarmaSessionController:
                 solo_geometry_count=solo_geo_count,
                 solo_lights_count=solo_light_count,
                 usd_image_filters_detected=lease.usd_image_filters_detected,
+                lighting_mode=lease.lighting_mode,
+                purpose_mode=lease.purpose_mode,
+                ray_budget_clamp=lease.ray_budget_clamp,
+                payload_isolated=payload_isolated,
+                draw_mode_proxy_count=draw_mode_proxy_count,
+                active_render_pass=active_render_pass,
+                available_render_passes=available_render_passes,
+                snapshot_count=snapshot_count,
+                materials_visible=mat_vis,
+                materials_status_note=mat_note,
+                active_tweaks=tweaks,
             )
+            if state_override is None and pending_op_override is None and error_override is None:
+                lease.last_snapshot = snap
+            return snap
 
         # Unleased viewer snapshot
         has_karma = (
@@ -1798,6 +2211,28 @@ class KarmaSessionController:
                     else "No Karma Hydra delegate registered."
                 )
             )
+        )
+
+        u_focus = self._focus_crop_prefs.get(v_key, "full")
+        u_scale = self._res_scale_prefs.get(v_key, 1.0)
+        u_light = self._lighting_mode_prefs.get(v_key, "scene")
+        u_purpose = self._purpose_mode_prefs.get(v_key, "render")
+        u_clamp = self._ray_clamp_prefs.get(v_key, False)
+        u_mat_vis, u_mat_note, u_tweaks = _compute_material_and_tweak_status(
+            observed_delegate=observed_delegate,
+            active_preset_id="",
+            showing_materials=_get_showing_materials(viewer, observed_delegate),
+            lighting_mode=u_light,
+            purpose_mode=u_purpose,
+            focus_crop=u_focus,
+            resolution_scale=u_scale,
+            ray_budget_clamp=u_clamp,
+            viewport_frozen=live_frozen,
+            stage_pinned=live_stage_pinned,
+            payload_isolated=payload_isolated,
+            draw_mode_proxy_count=draw_mode_proxy_count,
+            solo_geo_count=solo_geo_count,
+            solo_light_count=solo_light_count,
         )
 
         return SessionSnapshot(
@@ -1833,12 +2268,23 @@ class KarmaSessionController:
             ),
             vram_eviction_risk=hw_snap.vram_eviction_risk,
             optix_cache_ready=hw_snap.optix_cache_ready,
-            focus_crop=self._focus_crop_prefs.get(v_key, "full"),
-            resolution_scale=self._res_scale_prefs.get(v_key, 1.0),
+            focus_crop=u_focus,
+            resolution_scale=u_scale,
             viewport_frozen=live_frozen,
             stage_pinned=live_stage_pinned,
             solo_geometry_count=solo_geo_count,
             solo_lights_count=solo_light_count,
+            lighting_mode=u_light,
+            purpose_mode=u_purpose,
+            ray_budget_clamp=u_clamp,
+            payload_isolated=payload_isolated,
+            draw_mode_proxy_count=draw_mode_proxy_count,
+            active_render_pass=active_render_pass,
+            available_render_passes=available_render_passes,
+            snapshot_count=snapshot_count,
+            materials_visible=u_mat_vis,
+            materials_status_note=u_mat_note,
+            active_tweaks=u_tweaks,
         )
 
     def run_preflight(
@@ -1986,10 +2432,19 @@ class KarmaSessionController:
         display_lop: Any,
         focus_crop: str,
         resolution_scale: float,
+        lighting_mode: str = "scene",
+        purpose_mode: str = "render",
+        ray_budget_clamp: bool = False,
+        quick_fix_overrides: dict[str, tuple[str, Any]] | None = None,
+        renderpass_path: str = "",
     ) -> tuple[dict[str, tuple[str, Any]], bool]:
-        """Compose zero-restart preset overrides + double-denoise guard + Focus Crop + Res Scale."""
+        """Compose preset overrides + double-denoise guard + Crop/Scale/Lighting/Purpose/Clamp."""
         try:
-            binding = self.engine.resolve_binding(lopnet, display_lop=display_lop)
+            binding = self.engine.resolve_binding(
+                lopnet,
+                display_lop=display_lop,
+                renderpass_path=renderpass_path,
+            )
             settings_path = binding.settings_prim_path
         except Exception:
             settings_path = ""
@@ -2011,6 +2466,14 @@ class KarmaSessionController:
             if prod_res is None:
                 prod_res = (1280, 720)
             composed.update(build_resolution_scale_override(prod_res, resolution_scale))
+        if lighting_mode and lighting_mode != "scene":
+            composed.update(build_lighting_mode_override(lighting_mode))
+        if purpose_mode and purpose_mode != "render":
+            composed.update(build_purpose_mode_override(purpose_mode))
+        if ray_budget_clamp:
+            composed.update(RAY_BUDGET_CLAMP_OVERRIDES)
+        if quick_fix_overrides:
+            composed.update(quick_fix_overrides)
         return composed, has_usd_filters
 
     def preview_preset(
@@ -2034,6 +2497,11 @@ class KarmaSessionController:
         v_key = _viewer_key(resolved_viewer)
         focus_crop = lease.focus_crop if lease is not None else self._focus_crop_prefs.get(v_key, "full")
         res_scale = lease.resolution_scale if lease is not None else self._res_scale_prefs.get(v_key, 1.0)
+        lighting_mode = lease.lighting_mode if lease is not None else self._lighting_mode_prefs.get(v_key, "scene")
+        purpose_mode = lease.purpose_mode if lease is not None else self._purpose_mode_prefs.get(v_key, "render")
+        ray_clamp = lease.ray_budget_clamp if lease is not None else self._ray_clamp_prefs.get(v_key, False)
+        quick_fixes = dict(lease.quick_fix_overrides) if lease is not None else {}
+        renderpass_path = _get_current_render_pass(resolved_viewer)
         self._notify_listeners(
             self._build_snapshot(
                 resolved_viewer,
@@ -2052,6 +2520,11 @@ class KarmaSessionController:
                 display_lop=display_lop,
                 focus_crop=focus_crop,
                 resolution_scale=res_scale,
+                lighting_mode=lighting_mode,
+                purpose_mode=purpose_mode,
+                ray_budget_clamp=ray_clamp,
+                quick_fix_overrides=quick_fixes,
+                renderpass_path=renderpass_path,
             )
         unwrapped = unwrap_typed_overrides(composed)
         try:
@@ -2061,6 +2534,7 @@ class KarmaSessionController:
                 preset_id=preset.id,
                 catalog=self.catalog,
                 display_lop=display_lop,
+                renderpass_path=renderpass_path,
             )
         except SessionOverrideError as exc:
             raise KarmaSessionError(str(exc)) from exc
@@ -2096,7 +2570,9 @@ class KarmaSessionController:
                 denoiser_engine=denoiser_engine,
             )
 
-            if not allow_restart:
+            if not allow_restart and not (
+                lease.ray_budget_clamp if (lease := self._find_lease(resolved_viewer)) is not None else self._ray_clamp_prefs.get(_viewer_key(resolved_viewer), False)
+            ):
                 try:
                     validate_preset_zero_restart(preset, self.catalog)
                 except ValueError as exc:
@@ -2138,8 +2614,16 @@ class KarmaSessionController:
                     previous_vk_settings=_capture_vk_settings(resolved_viewer),
                     previous_stage_locked=_get_stage_locked(resolved_viewer),
                     previous_panes_follow=_get_panes_follow_current_node(self._get_hou_optional()),
+                    previous_show_render_purpose=_get_show_render_purpose(resolved_viewer, target_label),
+                    previous_show_proxy_purpose=_get_show_proxy_purpose(resolved_viewer, target_label),
+                    previous_show_materials=_get_showing_materials(resolved_viewer, target_label),
+                    previous_vp_show_materials=_get_vp_show_materials(resolved_viewer),
+                    previous_shaded_modes=_capture_wire_shaded_modes(resolved_viewer, self._get_hou_optional()),
                     focus_crop=self._focus_crop_prefs.get(v_key, "full"),
                     resolution_scale=self._res_scale_prefs.get(v_key, 1.0),
+                    lighting_mode=self._lighting_mode_prefs.get(v_key, "scene"),
+                    purpose_mode=self._purpose_mode_prefs.get(v_key, "render"),
+                    ray_budget_clamp=self._ray_clamp_prefs.get(v_key, False),
                 )
                 self._leases.append(lease)
                 self._subscribe_viewer_events(lease)
@@ -2200,6 +2684,7 @@ class KarmaSessionController:
                 lease.denoiser_mode = "vulkan_rt"
             else:
                 _set_use_viewport_overrides(resolved_viewer, True, renderer=target_label)
+                renderpass_path = _get_current_render_pass(resolved_viewer)
 
                 if preset.clears_overrides:
                     if not self._other_active_override_leases(lopnet_path, exclude=lease):
@@ -2212,7 +2697,11 @@ class KarmaSessionController:
                         except SessionOverrideError as exc:
                             raise KarmaSessionError(str(exc)) from exc
                     try:
-                        binding = self.engine.resolve_binding(lopnet, display_lop=display_lop)
+                        binding = self.engine.resolve_binding(
+                            lopnet,
+                            display_lop=display_lop,
+                            renderpass_path=renderpass_path,
+                        )
                         settings_prim_path = binding.settings_prim_path
                     except SessionOverrideError:
                         settings_prim_path = ""
@@ -2221,19 +2710,35 @@ class KarmaSessionController:
                     lease.base_typed_overrides = {}
                     lease.focus_crop = "full"
                     lease.resolution_scale = 1.0
+                    lease.lighting_mode = "scene"
+                    lease.purpose_mode = "render"
+                    lease.ray_budget_clamp = False
+                    lease.quick_fix_overrides.clear()
                     lease.usd_image_filters_detected = False
                     self._focus_crop_prefs[v_key] = "full"
                     self._res_scale_prefs[v_key] = 1.0
+                    self._lighting_mode_prefs[v_key] = "scene"
+                    self._purpose_mode_prefs[v_key] = "render"
+                    self._ray_clamp_prefs[v_key] = False
                     self._unregister_hip_guard_if_unused(lopnet_path, exclude=lease)
                 else:
+                    if preset.id != "clay_headlight" and lease.lighting_mode in ("headlight", "unlit", "emissive"):
+                        lease.lighting_mode = "scene"
+                        self._lighting_mode_prefs[v_key] = "scene"
+                    effective_allow_restart = bool(allow_restart or lease.ray_budget_clamp)
                     composed_typed, has_usd_filters = self._compose_typed_overrides(
                         preset.usd_overrides,
                         lopnet=lopnet,
                         display_lop=display_lop,
                         focus_crop=lease.focus_crop,
                         resolution_scale=lease.resolution_scale,
+                        lighting_mode=lease.lighting_mode,
+                        purpose_mode=lease.purpose_mode,
+                        ray_budget_clamp=lease.ray_budget_clamp,
+                        quick_fix_overrides=lease.quick_fix_overrides,
+                        renderpass_path=renderpass_path,
                     )
-                    if not allow_restart:
+                    if not effective_allow_restart:
                         try:
                             validate_overrides_zero_restart(
                                 composed_typed,
@@ -2251,7 +2756,8 @@ class KarmaSessionController:
                             session_id=lease.session_id,
                             catalog=self.catalog,
                             display_lop=display_lop,
-                            allow_restart=allow_restart,
+                            renderpass_path=renderpass_path,
+                            allow_restart=effective_allow_restart,
                         )
                     except SessionOverrideError as exc:
                         raise KarmaSessionError(str(exc)) from exc
@@ -2274,17 +2780,20 @@ class KarmaSessionController:
                 if show_procs is not None:
                     _set_show_hydra_procedurals(resolved_viewer, bool(show_procs))
 
-                if preset.viewport_options.get("show_render_purpose") is True:
-                    for purpose_method in ("setShowRenderPurpose", "setDisplayRenderPurpose"):
-                        pfn = getattr(resolved_viewer, purpose_method, None)
-                        if callable(pfn):
-                            try:
-                                pfn(True)
-                            except Exception:
-                                pass
-                            break
+                if preset.viewport_options.get("show_render_purpose") is True or (
+                    preset.id != "clay_headlight" and lease.purpose_mode == "render"
+                ):
+                    _set_show_render_purpose(resolved_viewer, True, renderer=observed_delegate)
 
                 lease.denoiser_mode = "usd_image_filter" if has_usd_filters else resolved_denoiser
+
+            if preset.id != "clay_headlight":
+                _set_show_materials(
+                    resolved_viewer,
+                    True,
+                    renderer=observed_delegate,
+                    hou_module=self._get_hou_optional(),
+                )
 
             # Clean Lookdev Overlays & Render Stats
             clean_overlays = bool(preset.viewport_options.get("clean_overlays", False))
@@ -2309,7 +2818,7 @@ class KarmaSessionController:
             lease.owned_delegate = observed_delegate
             lease.active_preset_id = preset.id
             lease.settings_prim_path = settings_prim_path
-            lease.allow_restart = bool(allow_restart)
+            lease.allow_restart = bool(allow_restart or (not preset.clears_overrides and lease.ray_budget_clamp))
             lease.last_receipt = receipt
             lease.paused = _get_viewer_paused(resolved_viewer)
 
@@ -2678,25 +3187,45 @@ class KarmaSessionController:
             viewer=resolved_viewer,
             denoiser_engine=denoiser_arg,
         )
-        if preset.clears_overrides and lease.focus_crop == "full" and abs(lease.resolution_scale - 1.0) < 1e-4:
+        if (
+            preset.clears_overrides
+            and lease.focus_crop == "full"
+            and abs(lease.resolution_scale - 1.0) < 1e-4
+            and lease.lighting_mode == "scene"
+            and lease.purpose_mode == "render"
+            and not lease.ray_budget_clamp
+            and not lease.quick_fix_overrides
+        ):
             self.engine.clear_owned_overrides(lopnet, display_lop=display_lop, session_id=None)
             lease.override_active = False
             lease.active_overrides = {}
             lease.base_typed_overrides = {}
+            lease.allow_restart = False
             self._unregister_hip_guard_if_unused(lease.lopnet_path, exclude=lease)
             lease.message = message
             snap = self._build_snapshot(resolved_viewer, lease=lease, message_override=message)
             self._notify_listeners(snap)
             return snap
 
+        renderpass_path = _get_current_render_pass(resolved_viewer)
+        effective_allow_restart = bool(preset.allow_restart_attrs or lease.ray_budget_clamp)
         composed_typed, has_usd_filters = self._compose_typed_overrides(
             preset.usd_overrides,
             lopnet=lopnet,
             display_lop=display_lop,
             focus_crop=lease.focus_crop,
             resolution_scale=lease.resolution_scale,
+            lighting_mode=lease.lighting_mode,
+            purpose_mode=lease.purpose_mode,
+            ray_budget_clamp=lease.ray_budget_clamp,
+            quick_fix_overrides=lease.quick_fix_overrides,
+            renderpass_path=renderpass_path,
         )
-        validate_overrides_zero_restart(composed_typed, self.catalog, allow_restart=False)
+        validate_overrides_zero_restart(
+            composed_typed,
+            self.catalog,
+            allow_restart=effective_allow_restart,
+        )
         unwrapped = unwrap_typed_overrides(composed_typed)
         receipt = self.engine.apply_overrides(
             lopnet,
@@ -2705,14 +3234,18 @@ class KarmaSessionController:
             session_id=lease.session_id,
             catalog=self.catalog,
             display_lop=display_lop,
-            allow_restart=False,
+            renderpass_path=renderpass_path,
+            allow_restart=effective_allow_restart,
         )
         lease.last_receipt = receipt
         lease.override_active = receipt.applied
         lease.active_overrides = dict(unwrapped)
         lease.base_typed_overrides = dict(composed_typed)
+        lease.allow_restart = effective_allow_restart
         lease.usd_image_filters_detected = has_usd_filters
         lease.turbo_engaged = False
+        if receipt.binding is not None:
+            lease.settings_prim_path = receipt.binding.settings_prim_path
         lease.message = message
         self.auto_turbo.mark_internal_stage_write(resolved_viewer, lease.viewer_key)
         self._register_hip_guard_for_lease(lease)
@@ -2949,6 +3482,451 @@ class KarmaSessionController:
         self._notify_listeners(snap)
         return snap
 
+    def set_lighting_mode(
+        self,
+        mode: str,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Set zero-restart Lookdev lighting diagnostic mode ('scene'|'headlight'|'dome'|'emissive'|'unlit')."""
+        _assert_main_thread()
+        key = str(mode or "scene").strip().lower()
+        if key not in LIGHTING_DIAGNOSTIC_MODES:
+            raise KarmaSessionError(
+                f"Unsupported lighting diagnostic mode {mode!r}; expected one of {tuple(LIGHTING_DIAGNOSTIC_MODES)}."
+            )
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        v_key = _viewer_key(resolved_viewer)
+        self._lighting_mode_prefs[v_key] = key
+        label = LIGHTING_DIAGNOSTIC_MODES[key][0]
+        msg = f"Lookdev Lighting Mode set to {label} (zero-restart)."
+
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.lighting_mode = key
+            return self._reapply_lease_modifiers(
+                resolved_viewer,
+                lease,
+                event_name="set_lighting_mode",
+                decision=f"lighting_mode={key}",
+                message=msg,
+            )
+
+        snap = self._build_snapshot(resolved_viewer, lease=None, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def set_purpose_mode(
+        self,
+        mode: str,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Switch USD Hydra geometry purpose ('render' vs 'proxy') non-destructively."""
+        _assert_main_thread()
+        key = str(mode or "render").strip().lower()
+        if key not in PURPOSE_MODES:
+            raise KarmaSessionError(
+                f"Unsupported geometry purpose mode {mode!r}; expected one of {tuple(PURPOSE_MODES)}."
+            )
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        v_key = _viewer_key(resolved_viewer)
+        self._purpose_mode_prefs[v_key] = key
+        cur_renderer = _get_viewer_renderer(resolved_viewer)
+        if key == "proxy":
+            _set_show_proxy_purpose(resolved_viewer, True, renderer=cur_renderer)
+            _set_show_render_purpose(resolved_viewer, False, renderer=cur_renderer)
+        else:
+            _set_show_render_purpose(resolved_viewer, True, renderer=cur_renderer)
+        label = PURPOSE_MODES[key][0]
+        msg = f"Geometry Purpose set to {label} (zero-restart includedPurposes)."
+
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.purpose_mode = key
+            return self._reapply_lease_modifiers(
+                resolved_viewer,
+                lease,
+                event_name="set_purpose_mode",
+                decision=f"purpose_mode={key}",
+                message=msg,
+            )
+
+        snap = self._build_snapshot(resolved_viewer, lease=None, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def set_ray_budget_clamp(
+        self,
+        enabled: bool,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Opt-in / opt-out Ray-Budget Clamp (1x Hydra restart for heavy glass/volume bounces)."""
+        _assert_main_thread()
+        flag = bool(enabled)
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        v_key = _viewer_key(resolved_viewer)
+        self._ray_clamp_prefs[v_key] = flag
+        msg = (
+            "Ray-Budget Clamp ENABLED (1x Karma restart: diffuse=1, reflect=1, refract=2, vol=0)."
+            if flag
+            else "Ray-Budget Clamp disabled (restoring production bounce limits)."
+        )
+
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.ray_budget_clamp = flag
+            return self._reapply_lease_modifiers(
+                resolved_viewer,
+                lease,
+                event_name="set_ray_budget_clamp",
+                decision=f"ray_budget_clamp={flag}",
+                message=msg,
+            )
+
+        snap = self._build_snapshot(resolved_viewer, lease=None, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def set_render_pass(
+        self,
+        render_pass_path: str,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Select active Solaris RenderPass and re-bind KarmaRT LOP:Custom overrides to its RenderSettings."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        target_pass = str(render_pass_path or "").strip()
+        ok = _set_render_pass(resolved_viewer, target_pass)
+        if not ok:
+            raise KarmaSessionError("Solaris SceneViewer does not expose setRenderPass().")
+        msg = (
+            f"Switched active RenderPass to {target_pass}."
+            if target_pass
+            else "Cleared active RenderPass filter (default pass)."
+        )
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            self.auto_turbo.mark_internal_stage_write(resolved_viewer, lease.viewer_key)
+            return self._reapply_lease_modifiers(
+                resolved_viewer,
+                lease,
+                event_name="set_render_pass",
+                decision=f"render_pass={target_pass or 'default'}",
+                message=msg,
+            )
+
+        snap = self._build_snapshot(resolved_viewer, lease=None, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def set_selected_draw_mode(
+        self,
+        draw_mode: str = "bounds",
+        prim_paths: list[str] | tuple[str, ...] | None = None,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Non-destructively switch selected prims to viewport ``drawMode`` ('bounds'|'cards'|'default')."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
+        targets = (
+            list(prim_paths)
+            if prim_paths is not None
+            else _get_scene_graph_selection(resolved_viewer)
+        )
+        if not targets:
+            raise KarmaSessionError(
+                "No USD primitives selected in the Scene Graph. Select prims to toggle BBox drawMode."
+            )
+        try:
+            updated = self.engine.set_draw_mode(
+                lopnet, targets, draw_mode, display_lop=display_lop
+            )
+        except SessionOverrideError as exc:
+            raise KarmaSessionError(str(exc)) from exc
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.draw_mode_modified = bool(self.engine.get_draw_mode_proxy_paths(lopnet))
+            self.auto_turbo.mark_internal_stage_write(resolved_viewer, lease.viewer_key)
+        msg = f"Set drawMode={draw_mode!r} on {len(updated)} prim(s) without USD recomposition."
+        if lease is not None:
+            lease.message = msg
+        self.ledger.record(
+            event="set_selected_draw_mode",
+            decision=f"draw_mode={draw_mode}",
+            via="LopViewportOverrides.setDrawMode",
+            proof=f"targets={updated[:4]}",
+            stage_serial=_get_stage_serial(resolved_viewer, display_lop),
+            preset_id=lease.active_preset_id if lease is not None else UNKNOWN,
+            observed_delegate=_get_viewer_renderer(resolved_viewer),
+        )
+        snap = self._build_snapshot(resolved_viewer, lease=lease, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def clear_draw_modes(
+        self,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Reset all KarmaRT viewport proxy ``drawMode`` overrides back to ``default``."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
+        count = self.engine.clear_draw_modes(lopnet, display_lop=display_lop)
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.draw_mode_modified = False
+            self.auto_turbo.mark_internal_stage_write(resolved_viewer, lease.viewer_key)
+        msg = f"Cleared drawMode proxy override on {count} prim(s)."
+        if lease is not None:
+            lease.message = msg
+        snap = self._build_snapshot(resolved_viewer, lease=lease, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def isolate_selected_payloads(
+        self,
+        prim_paths: list[str] | tuple[str, ...] | None = None,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Non-destructively isolate USD payloads to selected paths via ``LopViewportLoadMasks``."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
+        targets = (
+            list(prim_paths)
+            if prim_paths is not None
+            else _get_scene_graph_selection(resolved_viewer)
+        )
+        try:
+            isolated = self.engine.isolate_payload_paths(lopnet, targets)
+        except SessionOverrideError as exc:
+            raise KarmaSessionError(str(exc)) from exc
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.payload_modified = True
+            self.auto_turbo.mark_internal_stage_write(resolved_viewer, lease.viewer_key)
+        msg = f"Isolated USD payloads to {len(isolated)} prim path(s) via LopViewportLoadMasks."
+        if lease is not None:
+            lease.message = msg
+        self.ledger.record(
+            event="isolate_selected_payloads",
+            decision=f"payload_paths={len(isolated)}",
+            via="LopNetwork.setViewportLoadMasks",
+            proof=f"targets={isolated[:4]}",
+            stage_serial=_get_stage_serial(resolved_viewer, display_lop),
+            preset_id=lease.active_preset_id if lease is not None else UNKNOWN,
+            observed_delegate=_get_viewer_renderer(resolved_viewer),
+        )
+        snap = self._build_snapshot(resolved_viewer, lease=lease, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def restore_all_payloads(
+        self,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Restore pre-isolation ``LopViewportLoadMasks``."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
+        restored = self.engine.restore_payload_masks(lopnet)
+        lease = self._find_lease(resolved_viewer)
+        if lease is not None:
+            lease.payload_modified = False
+            self.auto_turbo.mark_internal_stage_write(resolved_viewer, lease.viewer_key)
+        msg = (
+            "Restored original USD viewport payload load masks."
+            if restored
+            else "Payload load masks already un-isolated."
+        )
+        if lease is not None:
+            lease.message = msg
+        snap = self._build_snapshot(resolved_viewer, lease=lease, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def launch_xpu_kernel_precompile(
+        self,
+        *,
+        allow_ui_dialog: bool = True,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Invoke SideFX ``karma_precompile_xpu.run_interactive()`` when GUI is active."""
+        _assert_main_thread()
+        hou = self._get_hou_optional()
+        ui_avail = bool(
+            hou is not None
+            and callable(getattr(hou, "isUIAvailable", None))
+            and hou.isUIAvailable()
+        )
+        try:
+            import karma_precompile_xpu  # type: ignore[import-not-found]
+        except Exception as exc:
+            return {
+                "launched": False,
+                "available": False,
+                "method": "unavailable",
+                "message": f"karma_precompile_xpu module unavailable: {exc}",
+            }
+
+        run_interactive = getattr(karma_precompile_xpu, "run_interactive", None)
+        if allow_ui_dialog and ui_avail and callable(run_interactive):
+            try:
+                run_interactive()
+                msg = "Launched Houdini 22 Karma XPU Kernel Pre-Compiler (karma_precompile_xpu)."
+                self.ledger.record(
+                    event="launch_xpu_kernel_precompile",
+                    decision="launched_run_interactive",
+                    via="karma_precompile_xpu.run_interactive",
+                    proof="ui_available=True",
+                )
+                return {
+                    "launched": True,
+                    "available": True,
+                    "method": "run_interactive",
+                    "message": msg,
+                }
+            except Exception as exc:
+                return {
+                    "launched": False,
+                    "available": True,
+                    "method": "error",
+                    "message": f"karma_precompile_xpu failed: {exc}",
+                }
+
+        return {
+            "launched": False,
+            "available": callable(run_interactive),
+            "method": "dry_check",
+            "message": "karma_precompile_xpu.run_interactive is ready (interactive GUI dialog skipped in headless mode).",
+        }
+
+    def apply_advisory_quick_fix(
+        self,
+        quick_fix_id: str,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Apply a 1-click zero-restart viewport quick-fix for a detected Stage Advisory."""
+        _assert_main_thread()
+        fix_id = str(quick_fix_id or "").strip().lower()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+
+        if fix_id == "enable_res_scale_50":
+            return self.set_resolution_scale(0.5, viewer=resolved_viewer)
+
+        if fix_id == "warm_optix_cache":
+            res = self.launch_xpu_kernel_precompile(viewer=resolved_viewer)
+            lease = self._find_lease(resolved_viewer)
+            snap = self._build_snapshot(
+                resolved_viewer,
+                lease=lease,
+                message_override=str(res.get("message") or "OptiX pre-compile checked."),
+            )
+            self._notify_listeners(snap)
+            return snap
+
+        fix_map: dict[str, tuple[str, tuple[str, Any], str]] = {
+            "disable_session_guiding": (
+                "karma:global:guiding_enable",
+                ("bool", False),
+                "Quick-Fix applied: disabled karma:global:guiding_enable in LOP:Custom (0-restart).",
+            ),
+            "enable_instantaneous_shutter": (
+                "instantaneousShutter",
+                ("bool", True),
+                "Quick-Fix applied: enabled instantaneousShutter=True in LOP:Custom (0-restart).",
+            ),
+            "enable_light_tree": (
+                "karma:global:light_sampling_mode",
+                ("token", "Light Tree"),
+                "Quick-Fix applied: switched light_sampling_mode='Light Tree' in LOP:Custom (0-restart).",
+            ),
+            "shrink_session_mipmaps": (
+                "karma:global:mtlx_imagewidth",
+                ("float", 2.0),
+                "Quick-Fix applied: set karma:global:mtlx_imagewidth=2.0 in LOP:Custom (0-restart).",
+            ),
+        }
+        entry = fix_map.get(fix_id)
+        if entry is None:
+            raise KarmaSessionError(f"Unknown advisory quick-fix ID: {quick_fix_id!r}.")
+
+        attr_name, typed_val, fix_msg = entry
+        lease = self._find_lease(resolved_viewer)
+        if lease is None or not lease.active_preset_id:
+            self.activate_preset("live_draft", viewer=resolved_viewer)
+            lease = self._find_lease(resolved_viewer)
+        if lease is None:
+            raise KarmaSessionError("Could not establish KarmaRT session lease for Quick-Fix.")
+
+        lease.quick_fix_overrides[attr_name] = typed_val
+        return self._reapply_lease_modifiers(
+            resolved_viewer,
+            lease,
+            event_name="apply_advisory_quick_fix",
+            decision=f"quick_fix={fix_id}",
+            message=fix_msg,
+        )
+
+    def snapshot_history(self) -> list[dict[str, Any]]:
+        """Return bounded chronological history of captured Quick Snapshots (newest last)."""
+        return [dict(item) for item in self._snapshot_history]
+
+    def open_render_gallery(self) -> dict[str, Any]:
+        """Focus an existing Solaris Render Gallery tab or open a floating Render Gallery panel."""
+        _assert_main_thread()
+        hou = self._get_hou_optional()
+        if hou is None or not hasattr(hou, "ui") or not hasattr(hou, "paneTabType"):
+            return {"opened": False, "method": "unavailable", "message": "hou.ui is unavailable."}
+        ui_avail = bool(
+            callable(getattr(hou, "isUIAvailable", None)) and hou.isUIAvailable()
+        )
+        if not ui_avail:
+            return {
+                "opened": False,
+                "method": "headless",
+                "message": "Render Gallery panel requires interactive Houdini GUI.",
+            }
+        rg_type = getattr(hou.paneTabType, "RenderGallery", None)
+        if rg_type is None:
+            return {
+                "opened": False,
+                "method": "unsupported",
+                "message": "hou.paneTabType.RenderGallery is unavailable.",
+            }
+        try:
+            desktop = hou.ui.curDesktop()
+            existing = desktop.paneTabOfType(rg_type)
+            if existing is not None:
+                existing.setIsCurrentTab()
+                return {
+                    "opened": True,
+                    "method": "focused_existing",
+                    "message": "Focused active Solaris Render Gallery tab.",
+                }
+            floating = desktop.createFloatingPaneTab(rg_type)
+            return {
+                "opened": floating is not None,
+                "method": "floating_panel",
+                "message": "Opened floating Solaris Render Gallery panel.",
+            }
+        except Exception as exc:
+            return {
+                "opened": False,
+                "method": "error",
+                "message": f"Could not open Render Gallery: {exc}",
+            }
+
     def clear_solo(
         self,
         viewer: Any = None,
@@ -3030,6 +4008,7 @@ class KarmaSessionController:
             return
 
         lopnet, display_lop = self._resolve_lopnet_and_display(viewer)
+        renderpass_path = _get_current_render_pass(viewer)
         if lease.active_overrides:
             receipt = self.engine.apply_overrides(
                 lopnet,
@@ -3038,6 +4017,7 @@ class KarmaSessionController:
                 session_id=lease.session_id,
                 catalog=self.catalog,
                 display_lop=display_lop,
+                renderpass_path=renderpass_path,
                 allow_restart=lease.allow_restart,
             )
             lease.last_receipt = receipt
@@ -3126,6 +4106,18 @@ class KarmaSessionController:
                 SessionState.ACTIVE_IDLE,
                 SessionState.ACTIVE_TURBO_INTERACT,
             ):
+                cached = lease.last_snapshot
+                if (
+                    cached is not None
+                    and lease.pending_pause is None
+                    and (not observed or observed == cached.observed_delegate)
+                    and _get_viewer_paused(resolved_viewer) == cached.paused
+                    and _get_stage_serial(resolved_viewer) == cached.stage_serial
+                    and lease.state == cached.state
+                    and lease.turbo_engaged == cached.turbo_engaged
+                    and lease.active_preset_id == cached.active_preset_id
+                ):
+                    return cached
                 return self._build_snapshot(resolved_viewer, lease=lease)
 
             tick_result = self.auto_turbo.evaluate(
@@ -3136,6 +4128,18 @@ class KarmaSessionController:
             )
 
             if tick_result.action == "none":
+                cached = lease.last_snapshot
+                if (
+                    cached is not None
+                    and lease.pending_pause is None
+                    and (not observed or observed == cached.observed_delegate)
+                    and _get_viewer_paused(resolved_viewer) == cached.paused
+                    and _get_stage_serial(resolved_viewer) == cached.stage_serial
+                    and lease.state == cached.state
+                    and lease.turbo_engaged == cached.turbo_engaged
+                    and lease.active_preset_id == cached.active_preset_id
+                ):
+                    return cached
                 return self._build_snapshot(resolved_viewer, lease=lease)
 
             if tick_result.action == "vk_fast":
@@ -3162,10 +4166,12 @@ class KarmaSessionController:
 
             if tick_result.action == "engage":
                 lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
+                renderpass_path = _get_current_render_pass(resolved_viewer)
                 try:
                     merged_typed = build_turbo_merged_overrides(
                         lease.base_typed_overrides,
                         self.catalog,
+                        allow_restart=lease.allow_restart,
                     )
                 except ValueError as exc:
                     lease.state = SessionState.DEGRADED
@@ -3183,7 +4189,8 @@ class KarmaSessionController:
                     session_id=lease.session_id,
                     catalog=self.catalog,
                     display_lop=display_lop,
-                    allow_restart=False,
+                    renderpass_path=renderpass_path,
+                    allow_restart=lease.allow_restart,
                 )
                 lease.last_receipt = receipt
                 if not receipt.applied:
@@ -3342,6 +4349,156 @@ class KarmaSessionController:
         self._notify_listeners(snap)
         return snap
 
+    def ensure_materials_visible(
+        self,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+        delegate_preference: str = "Karma XPU",
+    ) -> SessionSnapshot:
+        """Guarantee Karma XPU/CPU material rendering is active and visible in the Solaris viewport."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        v_key = _viewer_key(resolved_viewer)
+        hou = self._get_hou_optional()
+        cur_renderer = _get_viewer_renderer(resolved_viewer)
+
+        self._lighting_mode_prefs[v_key] = "scene"
+        self._purpose_mode_prefs[v_key] = "render"
+        _set_show_materials(resolved_viewer, True, renderer=cur_renderer or delegate_preference, hou_module=hou)
+        _set_show_render_purpose(resolved_viewer, True, renderer=cur_renderer or delegate_preference)
+
+        lease = self._find_lease(resolved_viewer)
+        needs_karma_activation = (
+            lease is None
+            or not lease.active_preset_id
+            or lease.active_preset_id == "clay_headlight"
+            or _is_houdinirt_label(cur_renderer)
+            or _is_vulkan_label(cur_renderer)
+        )
+        if needs_karma_activation:
+            target_preset = (
+                lease.active_preset_id
+                if lease is not None
+                and lease.active_preset_id in ("live_draft", "interactive_lookdev", "final_parity")
+                else "interactive_lookdev"
+            )
+            if lease is not None:
+                lease.lighting_mode = "scene"
+                lease.purpose_mode = "render"
+            return self.activate_preset(
+                target_preset,
+                viewer=resolved_viewer,
+                delegate_preference=delegate_preference,
+            )
+
+        lease.lighting_mode = "scene"
+        lease.purpose_mode = "render"
+        _set_show_materials(resolved_viewer, True, renderer=lease.owned_delegate, hou_module=hou)
+        _set_show_render_purpose(resolved_viewer, True, renderer=lease.owned_delegate)
+        return self._reapply_lease_modifiers(
+            resolved_viewer,
+            lease,
+            event_name="ensure_materials_visible",
+            decision="materials_visible=True",
+            message=f"Materials enabled on {lease.owned_delegate or cur_renderer}.",
+        )
+
+    def reset_tweaks(
+        self,
+        viewer: Any = None,
+        viewer_name: str | None = None,
+    ) -> SessionSnapshot:
+        """Clear all temporary viewport tweaks while preserving the active RT preset."""
+        _assert_main_thread()
+        resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
+        v_key = _viewer_key(resolved_viewer)
+        hou = self._get_hou_optional()
+        self._focus_crop_prefs[v_key] = "full"
+        self._res_scale_prefs[v_key] = 1.0
+        self._lighting_mode_prefs[v_key] = "scene"
+        self._purpose_mode_prefs[v_key] = "render"
+        self._ray_clamp_prefs[v_key] = False
+
+        _set_stage_locked(resolved_viewer, False)
+        if self._saved_panes_follow is not None:
+            _set_panes_follow_current_node(hou, self._saved_panes_follow)
+
+        lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
+        self.engine.clear_solo_overrides(lopnet, display_lop=display_lop)
+        self.engine.clear_draw_modes(lopnet, display_lop=display_lop)
+        self.engine.restore_payload_masks(lopnet)
+
+        lease = self._find_lease(resolved_viewer)
+        cur_renderer = (lease.owned_delegate if lease else "") or _get_viewer_renderer(resolved_viewer)
+        _set_show_materials(resolved_viewer, True, renderer=cur_renderer, hou_module=hou)
+        _set_show_render_purpose(resolved_viewer, True, renderer=cur_renderer)
+
+        msg = "Cleared temporary tweaks (Crop, Res, Freeze, Pin, Solo, BBox, Payloads)."
+        if lease is not None:
+            lease.focus_crop = "full"
+            lease.resolution_scale = 1.0
+            lease.lighting_mode = "scene"
+            lease.purpose_mode = "render"
+            lease.ray_budget_clamp = False
+            lease.quick_fix_overrides.clear()
+            lease.solo_modified = False
+            lease.draw_mode_modified = False
+            lease.payload_modified = False
+            return self._reapply_lease_modifiers(
+                resolved_viewer,
+                lease,
+                event_name="reset_tweaks",
+                decision="reset_all_tweaks",
+                message=msg,
+            )
+
+        snap = self._build_snapshot(resolved_viewer, lease=None, message_override=msg)
+        self._notify_listeners(snap)
+        return snap
+
+    def _record_snapshot_success(
+        self,
+        resolved_viewer: Any,
+        *,
+        target_path: Path,
+        method: str,
+        via_label: str,
+        message: str,
+    ) -> dict[str, Any]:
+        lease = self._find_lease(resolved_viewer)
+        delegate = _get_viewer_renderer(resolved_viewer)
+        self.ledger.record(
+            event="quick_snapshot",
+            decision="viewport_preview_png",
+            via=via_label,
+            proof=f"path={target_path}; bytes={target_path.stat().st_size}",
+            stage_serial=_get_stage_serial(resolved_viewer),
+            observed_delegate=delegate,
+        )
+        entry = {
+            "path": str(target_path),
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "method": method,
+            "preset_id": lease.active_preset_id if lease is not None else "",
+            "delegate": delegate,
+            "lighting_mode": lease.lighting_mode if lease is not None else "scene",
+            "purpose_mode": lease.purpose_mode if lease is not None else "render",
+            "resolution_scale": lease.resolution_scale if lease is not None else 1.0,
+        }
+        self._snapshot_history.append(entry)
+        if len(self._snapshot_history) > 24:
+            del self._snapshot_history[:-24]
+        if lease is not None:
+            lease.last_snapshot = None
+        snap = self._build_snapshot(resolved_viewer, lease=lease)
+        self._notify_listeners(snap)
+        return {
+            "ok": True,
+            "path": str(target_path),
+            "method": method,
+            "message": message,
+        }
+
     def quick_snapshot(
         self,
         output_path: str | None = None,
@@ -3407,20 +4564,13 @@ class KarmaSessionController:
                     fb_fn(settings=fb_settings)
 
                 if target_path.is_file():
-                    self.ledger.record(
-                        event="quick_snapshot",
-                        decision="viewport_preview_png",
-                        via="viewer.flipbook",
-                        proof=f"path={target_path}; bytes={target_path.stat().st_size}",
-                        stage_serial=_get_stage_serial(resolved_viewer),
-                        observed_delegate=_get_viewer_renderer(resolved_viewer),
+                    return self._record_snapshot_success(
+                        resolved_viewer,
+                        target_path=target_path,
+                        method="flipbook",
+                        via_label="viewer.flipbook",
+                        message=f"Saved viewport preview snapshot to {target_path}.",
                     )
-                    return {
-                        "ok": True,
-                        "path": str(target_path),
-                        "method": "flipbook",
-                        "message": f"Saved viewport preview snapshot to {target_path}.",
-                    }
                 errors.append("flipbook completed without creating output PNG on disk")
             except Exception as exc:
                 errors.append(f"flipbook failed: {exc}")
@@ -3432,20 +4582,13 @@ class KarmaSessionController:
                 try:
                     save_fn(str(target_path))
                     if target_path.is_file():
-                        self.ledger.record(
-                            event="quick_snapshot",
-                            decision="viewport_preview_png",
-                            via="vp.saveViewToFile",
-                            proof=f"path={target_path}; bytes={target_path.stat().st_size}",
-                            stage_serial=_get_stage_serial(resolved_viewer),
-                            observed_delegate=_get_viewer_renderer(resolved_viewer),
+                        return self._record_snapshot_success(
+                            resolved_viewer,
+                            target_path=target_path,
+                            method="viewport_save",
+                            via_label="vp.saveViewToFile",
+                            message=f"Saved viewport preview snapshot to {target_path}.",
                         )
-                        return {
-                            "ok": True,
-                            "path": str(target_path),
-                            "method": "viewport_save",
-                            "message": f"Saved viewport preview snapshot to {target_path}.",
-                        }
                     errors.append("saveViewToFile completed without creating output PNG")
                 except Exception as exc:
                     errors.append(f"saveViewToFile failed: {exc}")
@@ -3469,20 +4612,13 @@ class KarmaSessionController:
                         pixmap = grab_fn()
                         save_px = getattr(pixmap, "save", None) if pixmap is not None else None
                         if callable(save_px) and save_px(str(target_path), "PNG") and target_path.is_file():
-                            self.ledger.record(
-                                event="quick_snapshot",
-                                decision="viewport_preview_png",
-                                via="hou.ui.mainQtWindow.grab",
-                                proof=f"path={target_path}; bytes={target_path.stat().st_size}",
-                                stage_serial=_get_stage_serial(resolved_viewer),
-                                observed_delegate=_get_viewer_renderer(resolved_viewer),
+                            return self._record_snapshot_success(
+                                resolved_viewer,
+                                target_path=target_path,
+                                method="qt_grab",
+                                via_label="hou.ui.mainQtWindow.grab",
+                                message=f"Saved Qt window preview snapshot to {target_path}.",
                             )
-                            return {
-                                "ok": True,
-                                "path": str(target_path),
-                                "method": "qt_grab",
-                                "message": f"Saved Qt window preview snapshot to {target_path}.",
-                            }
                 except Exception as exc:
                     errors.append(f"qt_grab failed: {exc}")
 
@@ -3506,16 +4642,20 @@ class KarmaSessionController:
         self,
         viewer: Any = None,
         viewer_name: str | None = None,
+        *,
+        force_refresh: bool = False,
     ) -> tuple[StageTelemetry, list[SceneAdvisory]]:
         """Run read-only Solaris stage bottleneck inspection for the active viewer."""
         _assert_main_thread()
         resolved_viewer = self.resolve_viewer(viewer=viewer, viewer_name=viewer_name)
         lopnet, display_lop = self._resolve_lopnet_and_display(resolved_viewer)
 
-        telemetry, advisories = scan_stage_bottlenecks(
+        telemetry, advisories = self._advisor_cache.get_or_scan(
             display_lop,
             lopnet=lopnet,
             hou_module=self._get_hou_optional(),
+            stage_serial=_get_stage_serial(resolved_viewer, display_lop),
+            force_refresh=force_refresh,
         )
         self.ledger.record(
             event="scan_advisories",
@@ -3607,12 +4747,75 @@ class KarmaSessionController:
             except Exception as exc:
                 errors.append(f"panesFollowCurrentNode: {exc}")
 
+        if lease.previous_show_render_purpose is not None:
+            try:
+                _set_show_render_purpose(viewer, lease.previous_show_render_purpose, renderer=lease.owned_delegate or None)
+            except Exception as exc:
+                errors.append(f"showRenderPurpose: {exc}")
+
+        if lease.previous_show_proxy_purpose is not None:
+            try:
+                _set_show_proxy_purpose(viewer, lease.previous_show_proxy_purpose, renderer=lease.owned_delegate or None)
+            except Exception as exc:
+                errors.append(f"showProxyPurpose: {exc}")
+
+        if lease.previous_show_materials is not None:
+            try:
+                _set_show_materials(
+                    viewer,
+                    lease.previous_show_materials,
+                    renderer=lease.owned_delegate or None,
+                    hou_module=None,
+                )
+            except Exception as exc:
+                errors.append(f"showMaterials: {exc}")
+
+        if lease.previous_vp_show_materials is not None:
+            for vp in _iter_viewports(viewer):
+                try:
+                    settings = vp.settings()
+                    if settings is not None and callable(getattr(settings, "showMaterials", None)):
+                        settings.showMaterials(bool(lease.previous_vp_show_materials))
+                except Exception:
+                    pass
+
+        if lease.previous_shaded_modes:
+            hou = self._get_hou_optional()
+            if hou is not None and hasattr(hou, "displaySetType"):
+                for vp in _iter_viewports(viewer):
+                    try:
+                        settings = vp.settings()
+                        if settings is None:
+                            continue
+                        for set_key, prev_mode in lease.previous_shaded_modes.items():
+                            ds_enum = getattr(hou.displaySetType, set_key, None)
+                            if ds_enum is not None:
+                                ds = settings.displaySet(ds_enum)
+                                if ds is not None and callable(getattr(ds, "setShadedMode", None)):
+                                    ds.setShadedMode(prev_mode)
+                    except Exception:
+                        pass
+
         if lease.solo_modified:
             try:
                 lopnet, display_lop = self._resolve_lopnet_and_display(viewer)
                 self.engine.clear_solo_overrides(lopnet, display_lop=display_lop)
             except Exception as exc:
                 errors.append(f"clearSolo: {exc}")
+
+        if lease.draw_mode_modified:
+            try:
+                lopnet, display_lop = self._resolve_lopnet_and_display(viewer)
+                self.engine.clear_draw_modes(lopnet, display_lop=display_lop)
+            except Exception as exc:
+                errors.append(f"clearDrawModes: {exc}")
+
+        if lease.payload_modified:
+            try:
+                lopnet, _display_lop = self._resolve_lopnet_and_display(viewer)
+                self.engine.restore_payload_masks(lopnet)
+            except Exception as exc:
+                errors.append(f"restorePayloadMasks: {exc}")
 
         if lease.previous_renderer:
             try:
@@ -3652,6 +4855,9 @@ class KarmaSessionController:
             self._unleased_yielded_keys.discard(v_key)
             self._focus_crop_prefs[v_key] = "full"
             self._res_scale_prefs[v_key] = 1.0
+            self._lighting_mode_prefs[v_key] = "scene"
+            self._purpose_mode_prefs[v_key] = "render"
+            self._ray_clamp_prefs[v_key] = False
             if self._saved_panes_follow is not None:
                 _set_panes_follow_current_node(self._get_hou_optional(), self._saved_panes_follow)
                 self._saved_panes_follow = None
@@ -3659,6 +4865,13 @@ class KarmaSessionController:
             if lease is None:
                 self._ref_grid_guard.release(resolved_viewer)
                 self.auto_turbo.reset(v_key)
+                try:
+                    unleased_lopnet, unleased_disp = self._resolve_lopnet_and_display(resolved_viewer)
+                    self.engine.clear_draw_modes(unleased_lopnet, display_lop=unleased_disp)
+                    self.engine.restore_payload_masks(unleased_lopnet)
+                    _set_show_render_purpose(resolved_viewer, True)
+                except Exception:
+                    pass
                 snap = self._build_snapshot(
                     resolved_viewer,
                     lease=None,
@@ -3785,6 +4998,8 @@ class KarmaSessionController:
                     continue
                 try:
                     res = self.engine.clear_owned_overrides(target_node, session_id=None)
+                    self.engine.clear_draw_modes(target_node)
+                    self.engine.restore_payload_masks(target_node)
                     cleared_lopnets.append(path)
                     total_removed += int(res.get("removed_count", 0))
                 except Exception as exc:
@@ -3805,6 +5020,10 @@ class KarmaSessionController:
             self.auto_turbo.reset_all()
             self._focus_crop_prefs.clear()
             self._res_scale_prefs.clear()
+            self._lighting_mode_prefs.clear()
+            self._purpose_mode_prefs.clear()
+            self._ray_clamp_prefs.clear()
+            self._advisor_cache.clear()
             if self._saved_panes_follow is not None:
                 _set_panes_follow_current_node(hou, self._saved_panes_follow)
                 self._saved_panes_follow = None

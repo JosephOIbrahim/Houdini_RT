@@ -33,7 +33,7 @@ The [KarmaRT guide](../extensions/karma_rt/README.md) has the full panel map, sa
 
 ## HoudiniRT
 
-**HoudiniRT keeps scene reading and GPU work on separate threads,** so Houdini does not wait for the renderer.
+**HoudiniRT keeps scene reading and GPU work on separate threads,** so an ordinary scene edit does not wait for the renderer. Resizing or removing a render buffer does wait, until the render thread is idle.
 
 ```mermaid
 flowchart TD
@@ -51,7 +51,7 @@ flowchart TD
 ```
 
 - **Scene read:** Hydra sync extracts meshes, materials, lights and the camera. Images decode on the CPU with OCIO conversion.
-- **Request published:** each request is immutable and lock-free, with no wait on Vulkan.
+- **Request published:** each request is immutable. A short mutex guards the handoff, with no wait on Vulkan.
 - **GPU traces:** the render thread uploads the scene, keeps object BLAS and instance TLAS structures, then traces with Vulkan ray queries.
 - **Image resolved:** the resolve step writes scene-linear beauty and diagnostic AOVs. Pause takes effect between batches.
 

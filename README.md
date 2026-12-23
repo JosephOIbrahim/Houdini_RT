@@ -77,7 +77,9 @@ It writes one file, `karma_rt.json`, to your Houdini packages folder. The defaul
 | `--packages-dir "<folder>"` | Installs to another packages folder |
 | `--uninstall` | Removes `karma_rt.json` |
 
-Uninstalling does not switch HoudiniRT back on. To do that, remove the `.disabled-before-karmart` ending yourself.
+Uninstalling does not switch HoudiniRT back on. To do that, close Houdini, remove the `.disabled-before-karmart` ending yourself, then restart.
+
+If a file with that ending already exists, the installer skips that package and HoudiniRT stays on. Look for `skipped_quarantine_target_exists` in its output, then move the old file elsewhere and run it again.
 
 **From source:** the same installer is in [`extensions/karma_rt`](extensions/karma_rt/README.md).
 

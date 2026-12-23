@@ -1,152 +1,255 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
-  <img src="assets/logo/logo-light.svg" alt="HoudiniRT" width="360">
-</picture>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/logo-dark.svg">
+    <img src="assets/logo/logo-light.svg" alt="Houdini_RT" width="400">
+  </picture>
+</p>
 
-# HoudiniRT & KarmaRT for Houdini 22 Solaris
+# A fast preview mode for Karma in Houdini 22.
 
-**Real-time Solaris lookdev two ways: a `56×–60×` faster non-destructive Karma XPU / CPU session accelerator (`KarmaRT v3.1.0`) + an open Vulkan ray-query Hydra delegate (`HoudiniRT v0.5.0`).**
+KarmaRT speeds up your Solaris viewport while you light and shade, and leaves your final render settings alone.
 
----
+<br>
 
-## Which Tool Should I Install?
+<a href="https://github.com/JosephOIbrahim/Houdini_RT/releases/download/v3.1.0/KarmaRT-v3.1.0-Houdini22.zip"><img src="assets/readme/download-karmart.svg" alt="Download KarmaRT" height="64"></a>
 
-| Component | Best For | Key Capabilities | Release |
-| :--- | :--- | :--- | :--- |
-| **KarmaRT `v3.1.0`** (`extensions/karma_rt/`) | **Daily Solaris Lookdev with Full MaterialX & Karma Shaders** | `56×–60×` faster Karma XPU & `~20×` Karma CPU via session-only `LOP:Custom` overrides, **guaranteed MaterialX visibility (`Show Materials`)**, ADHD-ergonomic panel (`23` dark-UI SVGs), Auto-Turbo, Focus Crop, Res Scale, Lighting Diagnostics, H22 Bottleneck Advisor, **0 C++ build needed** | **[Download KarmaRT v3.1.0](https://github.com/JosephOIbrahim/Houdini_RT/releases/tag/v3.1.0)** · [Docs](extensions/karma_rt/README.md) · [Notes](docs/releases/v3.1.0.md) |
-| **HoudiniRT `v0.5.0`** (`src/hdRT/`, `extensions/rt_toggle/`) | **Custom Vulkan Inline Ray-Query Path Tracer** | Progressive GPU Vulkan delegate (`hdRT.dll`) with bounded opaque OpenPBR, MaterialX `Image`/`st` textures, and importance-sampled latlong HDRI domes | **[Download v0.5.0 Preview](https://github.com/JosephOIbrahim/Houdini_RT/releases/tag/v0.5.0)** · [Install Guide](packaging/README.md) · [Notes](docs/releases/v0.5.0.md) |
+<sub>v3.1.0 · Houdini 22.0 on Windows · Checked in 22.0.429 and 22.0.504<br>No compiling. The installer needs Python 3 on your PATH.</sub>
 
-> [!TIP]
-> **Want materials to always render cleanly under RT?**
-> Use **KarmaRT `v3.1.0`**. Its Hero `Enable RT` toggle enforces Houdini 22 `showMaterials(True)` + `showRenderPurpose(True)` + `Smooth` shading automatically, and pops up an amber **1-Click `Show Materials`** recovery bar whenever materials are suppressed.
+<br>
 
----
+> [!WARNING]
+> **Installing KarmaRT switches HoudiniRT off,** if you have it. HoudiniRT is the other tool in this repo, a preview renderer. Nothing is deleted, and you can [keep it on](#01-install-karmart).
 
-## Solaris Realtime Ecosystem Architecture
+<br>
 
-```mermaid
-flowchart LR
-    classDef stage fill:#1e293b,stroke:#34d399,color:#ecfdf5,stroke-width:2px
-    classDef prod fill:#164e39,stroke:#22c55e,color:#dcfce7,stroke-width:2px
-    classDef krt fill:#15425c,stroke:#38bdf8,color:#e0f2fe,stroke-width:2px
-    classDef hdrt fill:#2e1065,stroke:#a78bfa,color:#f3e8ff,stroke-width:2px
+| Go to | When you want to |
+|:---|:---|
+| **[01 Install KarmaRT](#01-install-karmart)** | Get from download to a fast viewport |
+| **[02 Use KarmaRT](#02-use-karmart)** | Pick a preset, or see how fast it is |
+| **[03 Try HoudiniRT](#03-try-houdinirt)** | Test the separate Vulkan path tracer |
+| **[04 When you get stuck](#04-when-you-get-stuck)** | Fix something that isn't working |
+| **[05 Reference](#05-reference)** | Read the limits, releases, code map and license |
 
-    STAGE["Solaris /stage LOP Network (Production USD + karmarendersettings)"]:::stage
+<img src="assets/readme/section-1.svg" alt="Section 1 of 5" width="100%" height="80">
 
-    subgraph PROD ["Production Render Path (100% Untouched)"]
-        NOOV["apply_viewport_overrides = False"]:::prod
-        ROP["USD Render ROP / husk Disk Output (128 spp Full Parity)"]:::prod
-        NOOV --> ROP
-    end
+## 01 Install KarmaRT
 
-    subgraph KARMART ["KarmaRT v3.1.0 Accelerator (Zero-Restart Session Layer)"]
-        UI["ADHD-Ergonomic Panel / Shelf / Radial (23 SVGs)"]:::krt
-        MATGUARD["Material & RenderPurpose Guard (showMaterials + Smooth)"]:::krt
-        CUSTOM["Session-Only LOP:Custom (0 Recooks, Clean .hip Save)"]:::krt
-        DELEGATES["Karma XPU (56x-60x) / Karma CPU (~20x) / Houdini VK"]:::krt
-        UI --> MATGUARD --> CUSTOM --> DELEGATES
-    end
+**1. Download and unzip**
 
-    subgraph HDRT ["HoudiniRT v0.5.0 Native Vulkan Delegate"]
-        PANEL["HoudiniRT Panel / RT Toggle"]:::hdrt
-        VKDEL["hdRT.dll Hydra Render Delegate (Vulkan Ray Query + OpenPBR)"]:::hdrt
-        PANEL --> VKDEL
-    end
+Get [KarmaRT v3.1.0](https://github.com/JosephOIbrahim/Houdini_RT/releases/download/v3.1.0/KarmaRT-v3.1.0-Houdini22.zip). Unzip it somewhere permanent, because Houdini loads it from that folder.
 
-    STAGE --> NOOV
-    STAGE --> CUSTOM
-    STAGE --> VKDEL
-```
+<br>
 
----
+**2. Run the installer**
 
-## KarmaRT `v3.1.0` — 30-Second Lookdev Quick Start
+Close Houdini. Open PowerShell in the unzipped `KarmaRT` folder and run:
 
 ```powershell
-# 1. Unzip KarmaRT-v3.1.0-Houdini22.zip (or cd extensions/karma_rt)
-# 2. Register the package, 23 SVG icons (HOUDINI_UI_ICON_PATH), and Karma XPU turbo env:
 python tools/install_package.py --quarantine-legacy --xpu-turbo-env
 ```
 
-1. Switch Houdini `22.0.*` (`22.0.429` & `22.0.504` verified) to the **Solaris** desktop and open **Karma RT**.
-2. Click the green **`Enable RT · Karma XPU`** hero button (or switch live between `Karma XPU` and `Karma CPU`).
-3. Leave your `/stage` graph untouched — `.hip` saves automatically strip session overrides and restore them right after save.
+To keep HoudiniRT on, leave out `--quarantine-legacy`.
 
-| RTX 4090 Mode (`22.0.504` `husk`) | Resolution / Samples | Pure Trace Time | Speedup |
-| :--- | :--- | ---: | ---: |
-| **Production Reference** | `1280×720`, `128` spp, Variance | ~11,480 ms | `1.0×` |
-| **KarmaRT Live Draft + 50% Res Scale** | `640×360`, `9` spp, OptiX | **~203 ms** | **`56×` faster** |
-| **KarmaRT Clay / Headlight AO** | `640×360`, `9` spp, `head_ao_samples=4` | **~190 ms** | **`60×` faster** |
-| **Karma CPU (`Path Traced` + 50%)** | `640×360`, `9` spp | **~392 ms** | **`~20×` faster** |
+<br>
 
-See [extensions/karma_rt/README.md](extensions/karma_rt/README.md) for all 4 `v3.1.0` Mermaid diagrams (Artist Material Flow, 3-Layer Panel Map, Non-Destructive Sequence, and Zero-Churn FSM).
+**3. Turn it on**
 
----
+Open Houdini and switch to the **Solaris** desktop. Open **Karma RT** from its shelf, or from **New Pane Tab Type**.
 
-## HoudiniRT `v0.5.0` — Native Vulkan Ray-Query Delegate
+Click **Enable RT · Karma XPU**.
 
-`HoudiniRT` is a progressive GPU path tracer for Solaris (`v0.5.0` binary preview for Houdini `22.0.429` on Windows x64), implementing Vulkan inline ray queries (`hdRT.dll`) and bounded opaque OpenPBR with MaterialX `Image`/`st` textures and latlong HDRI domes.
-
-### Artist Workflow
-
-1. Author the scene in Solaris using Material Library, USD MaterialX Builder, OpenPBR Surface, and Assign Material.
-2. Connect native `MtlX Image` nodes to supported inputs using `st` coordinates (`Texcoord`/`Geompropvalue` + optional `Place2D` / `USD Transform2D`).
-3. Add a Dome Light with a latitude-longitude HDRI (native rotation, pole-axis, intensity, exposure, and color controls work live).
-4. Open the **HoudiniRT** Python Panel, select your Scene Viewer, and click **On** (`Pause`/`Resume` and `Off` restore the prior renderer, pause state, and grid).
-5. Click **Check scene support** for bounded stage inspection before rendering.
-
-### Vulkan Delegate Architecture (`v0.5.0`)
-
-```mermaid
-flowchart LR
-    classDef cpu fill:#15425c,stroke:#38bdf8,color:#e0f2fe,stroke-width:2px
-    classDef gpu fill:#2e1065,stroke:#a78bfa,color:#f3e8ff,stroke-width:2px
-    classDef out fill:#164e39,stroke:#22c55e,color:#dcfce7,stroke-width:2px
-
-    subgraph CPU ["Hydra Sync & Execute (Main / CPU Threads)"]
-        SYNC["Hydra Sync (Mesh, Material, Light, Camera Extraction)"]:::cpu
-        IMG["Async CPU Image Decode & OCIO Conversion"]:::cpu
-        REQ["Immutable Request Publication (Lock-Free, No Vulkan Wait)"]:::cpu
-        SYNC --> REQ
-        IMG --> REQ
-    end
-
-    subgraph GPU ["Dedicated Vulkan Render Thread"]
-        UPLOAD["GPU Upload + Persistent Object BLAS / Instance TLAS"]:::gpu
-        TRACE["Short-Batch Vulkan Ray-Query Path Tracing & Accumulation"]:::gpu
-        RESOLVE["Resolve Kernel (Scene-Linear Beauty & Diagnostic AOVs)"]:::gpu
-        GEN["Generation Check & Pause Batch Boundary"]:::gpu
-        UPLOAD --> TRACE --> RESOLVE --> GEN
-    end
-
-    VIEW["Solaris SceneViewer Display"]:::out
-    REQ --> UPLOAD
-    GEN --> VIEW
-```
+<br>
 
 <details>
-<summary><strong>HoudiniRT v0.5.0 Reference Docs, Feature Scope & Build Toolchain</strong></summary>
+<summary><strong>What the installer changes, and how to undo it</strong></summary>
 
-- **Docs & Contracts:** [Artist controls](extensions/rt_toggle/README.md) · [Texture/HDRI design](docs/textures-hdri-design-2026-11-17.md) · [Native workflow evidence](docs/textures-hdri-native-workflow-2026-11-17.md) · [Verification & limits](docs/textures-hdri-verification-2026-11-17.md) · [Milestone history](claude-progress.md) · [Native build guide](src/hdRT/README.md#build)
-- **Supported OpenPBR Inputs:** Base color, base weight, metalness, specular color, specular weight, roughness, and IOR (closest/bilinear level-zero filtering); uniform domes, up to 8 textured domes, distant lights, and rectangle/disk/uniformly scaled sphere lights.
-- **Current Delegate Limits:** UDIMs, image sequences, mipmapping, normal maps, arbitrary shader graphs, extra OpenPBR lobes, material subsets, instancing, and subdivision remain unsupported (camera misses stay transparent; file changes in-place require `Off`/`On`).
-- **Build & QA:** Tested on Windows 11, Houdini `22.0.429` HDK, VS 2022 Build Tools, CMake, Vulkan SDK `1.4`, and RTX 4090 with sealed exams in `verify/` and feature judges in `tests/textures_hdri/`.
+<br>
+
+It writes one file, `karma_rt.json`, to your Houdini packages folder. The default is `Documents/houdini22.0/packages`, unless `HOUDINI_USER_PREF_DIR` is set.
+
+| Flag | What it does |
+|:---|:---|
+| `--dry-run` | Shows the changes without making them |
+| `--quarantine-legacy` | Adds `.disabled-before-karmart` to the names of the HoudiniRT package files |
+| `--xpu-turbo-env` | Sets two Karma XPU performance variables for Houdini |
+| `--gpu-only` | Keeps Karma XPU on OptiX GPUs |
+| `--max-tex-res 2048` | Caps shader texture size |
+| `--packages-dir "<folder>"` | Installs to another packages folder |
+| `--uninstall` | Removes `karma_rt.json` |
+
+Uninstalling does not switch HoudiniRT back on. To do that, remove the `.disabled-before-karmart` ending yourself.
+
+**From source:** the same installer is in [`extensions/karma_rt`](extensions/karma_rt/README.md).
 
 </details>
 
----
+<img src="assets/readme/section-2.svg" alt="Section 2 of 5" width="100%" height="80">
 
-## Repository Map
+## 02 Use KarmaRT
 
-| Path | Purpose |
-| :--- | :--- |
-| [`extensions/karma_rt/`](extensions/karma_rt/README.md) | **KarmaRT `v3.1.0`** zero-restart Karma XPU/CPU Solaris lookdev accelerator |
-| [`src/hdRT/`](src/hdRT/README.md) | Native Vulkan ray-query delegate (`hdRT.dll`), GPU kernels & capabilities |
-| [`extensions/rt_toggle/`](extensions/rt_toggle/README.md) | Integrated HoudiniRT artist controls & stage support check |
-| `tests/`, `verify/`, `specs/` | Reproducible probes, sealed human-owned exams, and contracts |
-| `docs/`, `DECISIONS.md`, `claude-progress.md` | Release notes (`v3.1.0`, `v2.0.0`, `v0.5.0`), architecture logs & history |
-| `third_party/` | Licensed reference implementations and test assets |
+**Preview settings last for the session. They stay out of your saved scene.**
 
-## License & Credits
+```mermaid
+flowchart TD
+    accTitle: How KarmaRT keeps previews out of your scene file
+    accDescr: You click Enable RT. KarmaRT speeds up the viewport with settings for this session. When you save, KarmaRT takes those settings out first, so the scene file is clean.
+    U["You click<br/>Enable RT"] --> V["Viewport<br/>speeds up"]
+    V --> S["You save"]
+    S --> R["Preview settings<br/>removed"]
+    R --> C["Clean<br/>.hip file"]
+    classDef default fill:#CFCFCF,stroke:#0A0A0A,stroke-width:1.5px,color:#0A0A0A
+    classDef software fill:#FF7759,stroke:#0A0A0A,stroke-width:2.5px,color:#0A0A0A
+    class V,R software
+    linkStyle default stroke:#808080,stroke-width:2px
+```
 
-HoudiniRT and its Python extensions use **Apache 2.0**. Pixar-derived files retain Tomorrow Open Source Technology License headers ([`src/hdRT/NOTICE.md`](src/hdRT/NOTICE.md)); vendored Adobe OpenPBR uses Apache 2.0, Sascha Willems Vulkan samples use MIT, and the `usd-wg` teapot asset is CC0. SideFX, Houdini, Solaris, Karma, and HDK are SideFX products; this project is independent and unaffiliated.
+<sub>Orange is KarmaRT. Gray is you. Your preview comes back right after the save.</sub>
+
+<br>
+
+### Pick a preset
+
+| Preset | Use it to |
+|:---|:---|
+| **Live Draft** | Move fast, at 9 samples |
+| **Lookdev** | Judge materials and light, at 36 samples |
+| **Final Parity** | Clear the preview settings and match your disk render |
+| **Vulkan** | Lay out a shot in Houdini's own Vulkan viewport |
+| **Clay / Headlight AO** | Check shapes, with materials hidden |
+
+To use Karma CPU instead of XPU, change **Engine** in the panel. **Restore Scene** puts the viewport back the way it was.
+
+<br>
+
+### How fast it is
+
+**Live Draft at half resolution took about 203 ms. The full-quality reference took about 11,480 ms.** That is 56× faster, and it is a smaller, rougher image.
+
+<details>
+<summary><strong>See every measurement</strong></summary>
+
+<br>
+
+One RTX 4090, Houdini 22.0.504, trace time only, measured with `husk`.
+
+| Mode | Size | Samples | Time | Speedup |
+|:---|:---|---:|---:|:---|
+| Production reference | 1280×720 | 128 | ~11,480 ms | 1× |
+| Live Draft, 50% scale | 640×360 | 9 | ~203 ms | 56× |
+| Clay / Headlight AO | 640×360 | 9 | ~190 ms | 60× |
+| Karma CPU, Path Traced, 50% scale | 640×360 | 9 | ~392 ms | ~20×, against Karma CPU in Variance mode |
+
+</details>
+
+**[See every control](extensions/karma_rt/README.md)**, including focus crop, resolution scale, lighting checks and the scene advisor.
+
+<img src="assets/readme/section-3.svg" alt="Section 3 of 5" width="100%" height="80">
+
+## 03 Try HoudiniRT
+
+HoudiniRT is a second, separate tool. It is a new GPU renderer for Solaris, built on Vulkan ray queries.
+
+**Use KarmaRT for daily work.** Try HoudiniRT if you want to test the renderer itself.
+
+<br>
+
+**1. Install the preview**
+
+Get [HoudiniRT v0.5.0](https://github.com/JosephOIbrahim/Houdini_RT/releases/tag/v0.5.0) and follow the [install guide](packaging/README.md). It covers the checksum, rollback and uninstall.
+
+<sub>Windows x64 · Houdini 22.0.429 only · Vulkan 1.2 GPU with ray queries · Tested on one RTX 4090</sub>
+
+<br>
+
+**2. Check your scene**
+
+Open **New Pane Tab Type**, then **HoudiniRT**. Choose your Solaris viewer and click **Check scene support**. It lists what this preview doesn't support.
+
+<br>
+
+**3. Render**
+
+Click **Render with HoudiniRT**.
+
+<br>
+
+<details>
+<summary><strong>What it can and can't render</strong></summary>
+
+<br>
+
+**It can render** opaque OpenPBR materials with MaterialX image textures. It supports HDRI domes and distant, rectangle, disk and sphere lights.
+
+**It can't render** UDIMs, image sequences, mipmaps, normal maps, arbitrary shader graphs, extra OpenPBR lobes, material subsets, instancing or subdivision.
+
+- The camera background stays transparent.
+- If you change an image file on disk, turn HoudiniRT off and on to reload it.
+
+[Full scope and design](docs/how-it-works.md#houdinirt)
+
+</details>
+
+<img src="assets/readme/section-4.svg" alt="Section 4 of 5" width="100%" height="80">
+
+## 04 When you get stuck
+
+| What you see | Try this first |
+|:---|:---|
+| **Gray or clay materials** | Click **Show Materials** in the amber bar |
+| **No Karma RT shelf or panel** | Your Documents folder may have moved. Run the installer again with `--packages-dir` |
+| **A viewport stuck in preview** | Click **Restore Scene**, then **Emergency Reset** if that fails |
+| **HoudiniRT is gone** | The KarmaRT installer [switched it off](#01-install-karmart) |
+| **HoudiniRT won't load** | Check that you are in Houdini 22.0.429 |
+| **HoudiniRT is slow to start** | Wait. One first start took about 32 seconds |
+
+To find your packages folder, run `hou.homeHoudiniDirectory()` in Houdini's Python Shell. It is the `packages` folder inside that path.
+
+**[Report a bug](https://github.com/JosephOIbrahim/Houdini_RT/issues)**
+
+<img src="assets/readme/section-5.svg" alt="Section 5 of 5" width="100%" height="80">
+
+## 05 Reference
+
+| Page | What it holds |
+|:---|:---|
+| **[KarmaRT guide](extensions/karma_rt/README.md)** | Every preset, control and test |
+| **[HoudiniRT controls](extensions/rt_toggle/README.md)** | The panel, scene check and light support |
+| **[How it works](docs/how-it-works.md)** | Both designs, limits and evidence |
+| **[Release notes](https://github.com/JosephOIbrahim/Houdini_RT/releases)** | [v3.1.0](docs/releases/v3.1.0.md), [v2.0.0](docs/releases/v2.0.0.md) and [v0.5.0](docs/releases/v0.5.0.md) |
+| **[Build HoudiniRT](src/hdRT/README.md#build)** | Compile the renderer from source |
+
+<details>
+<summary><strong>Where things live in this repo</strong></summary>
+
+<br>
+
+| Path | What it holds |
+|:---|:---|
+| [`extensions/karma_rt/`](extensions/karma_rt/README.md) | KarmaRT |
+| [`src/hdRT/`](src/hdRT/README.md) | The HoudiniRT renderer |
+| [`extensions/rt_toggle/`](extensions/rt_toggle/README.md) | The HoudiniRT panel and scene check |
+| `tests/`, `verify/`, `specs/` | Tests, sealed exams and build contracts |
+| `docs/`, [`DECISIONS.md`](DECISIONS.md), [`claude-progress.md`](claude-progress.md) | Release notes, design records and history |
+| `third_party/` | Licensed reference code and test assets |
+
+</details>
+
+<br>
+
+### License
+
+[Apache 2.0](LICENSE). This project is independent of SideFX. Houdini, Solaris, Karma and HDK are SideFX products.
+
+<details>
+<summary><strong>Third-party code and credits</strong></summary>
+
+<br>
+
+| Source | License |
+|:---|:---|
+| Pixar OpenUSD files | Tomorrow Open Source Technology License. Headers are kept, and [NOTICE](src/hdRT/NOTICE.md) lists each file |
+| Adobe OpenPBR | Apache 2.0 |
+| Sascha Willems Vulkan samples | MIT |
+| `usd-wg` teapot | CC0 |
+
+</details>
